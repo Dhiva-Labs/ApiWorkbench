@@ -201,11 +201,16 @@ void main() {
       expect(find.text('Sign out'), findsOneWidget);
       expect(find.text('Personal'), findsOneWidget);
       expect(find.text(cloudUploadSummary), findsOneWidget);
-      for (final name in ['Shop API', 'Staging', 'Globals']) {
+      for (final name in [
+        'Shop API',
+        'Staging',
+        'Globals',
+        'From other devices',
+      ]) {
         expect(find.text(name), findsOneWidget);
       }
       final switches = tester.widgetList<Switch>(find.byType(Switch));
-      expect(switches, hasLength(3));
+      expect(switches, hasLength(4));
       expect(switches.every((s) => !s.value), isTrue);
       expect(switches.every((s) => s.onChanged != null), isTrue);
       // Nothing on: nothing to sync, and sync has not started.

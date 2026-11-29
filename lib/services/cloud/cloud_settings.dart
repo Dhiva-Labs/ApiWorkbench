@@ -19,12 +19,15 @@ class CloudSettings {
     Set<String>? collections,
     Set<String>? environments,
     this.globals = false,
+    this.receive = false,
     Set<String>? deleted,
     Set<String>? stopped,
+    Set<String>? rescan,
   }) : collections = collections ?? {},
        environments = environments ?? {},
        deleted = deleted ?? {},
-       stopped = stopped ?? {};
+       stopped = stopped ?? {},
+       rescan = rescan ?? {};
 
   static const fileName = 'cloud.json';
 
@@ -48,6 +51,10 @@ class CloudSettings {
   /// Whether the globals sync.
   bool globals;
 
+  /// Whether collections and environments that other devices sync to the
+  /// workspace come to this device (and then sync like the others).
+  bool receive;
+
   /// Keys (`kind/id`) of synced items the person deleted on this device,
   /// until the deletion has synced. Only these are deleted in the cloud;
   /// an item that merely went missing (a file that could not be read) is
@@ -58,9 +65,13 @@ class CloudSettings {
   /// stay out of this device.
   final Set<String> stopped;
 
+  /// Workspaces whose change feed is read from the start at the next sync,
+  /// so items passed over while [receive] was off come in.
+  final Set<String> rescan;
+
   /// Whether anything at all is turned on.
   bool get hasSelection =>
-      collections.isNotEmpty || environments.isNotEmpty || globals;
+      collections.isNotEmpty || environments.isNotEmpty || globals || receive;
 
   /// Forgets the account, the workspace and every choice; keeps [server].
   void reset() {
@@ -71,8 +82,10 @@ class CloudSettings {
     collections.clear();
     environments.clear();
     globals = false;
+    receive = false;
     deleted.clear();
     stopped.clear();
+    rescan.clear();
   }
 
   Map<String, dynamic> toJson() => {
@@ -85,8 +98,10 @@ class CloudSettings {
     if (collections.isNotEmpty) 'collections': collections.toList()..sort(),
     if (environments.isNotEmpty) 'environments': environments.toList()..sort(),
     if (globals) 'globals': true,
+    if (receive) 'receive': true,
     if (deleted.isNotEmpty) 'deleted': deleted.toList()..sort(),
     if (stopped.isNotEmpty) 'stopped': stopped.toList()..sort(),
+    if (rescan.isNotEmpty) 'rescan': rescan.toList()..sort(),
   };
 
   factory CloudSettings.fromJson(Map<dynamic, dynamic> j) {
@@ -102,8 +117,10 @@ class CloudSettings {
       collections: ids(j['collections']),
       environments: ids(j['environments']),
       globals: j['globals'] == true,
+      receive: j['receive'] == true,
       deleted: ids(j['deleted']),
       stopped: ids(j['stopped']),
+      rescan: ids(j['rescan']),
     );
   }
 

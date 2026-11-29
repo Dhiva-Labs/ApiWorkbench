@@ -109,12 +109,15 @@ class CloudDocStore extends LocalDocStore {
         final existing = app.collectionById(doc.id);
         final origin = _copyOf.remove(doc.id);
         final source = origin == null ? null : app.collectionById(origin);
-        final c = collectionFromCloud(
-          doc.id,
-          doc.content,
-          local:
-              existing ??
-              (source == null ? null : collectionAsCopy(source, doc.id)),
+        final c = _readable(
+          doc,
+          () => collectionFromCloud(
+            doc.id,
+            doc.content,
+            local:
+                existing ??
+                (source == null ? null : collectionAsCopy(source, doc.id)),
+          ),
         );
         app.putCollection(c);
         settings.collections.add(c.id);
@@ -123,20 +126,26 @@ class CloudDocStore extends LocalDocStore {
         final existing = _environment(doc.id);
         final origin = _copyOf.remove(doc.id);
         final source = origin == null ? null : _environment(origin);
-        final e = environmentFromCloud(
-          doc.id,
-          doc.content,
-          local:
-              existing ??
-              (source == null
-                  ? null
-                  : EnvironmentModel.fromJson(source.toJson())),
+        final e = _readable(
+          doc,
+          () => environmentFromCloud(
+            doc.id,
+            doc.content,
+            local:
+                existing ??
+                (source == null
+                    ? null
+                    : EnvironmentModel.fromJson(source.toJson())),
+          ),
         );
         app.putEnvironment(e);
         settings.environments.add(e.id);
         stored = environmentDoc(e);
       case DocKinds.awGlobals:
-        final g = globalsFromCloud(doc.content, local: app.globals);
+        final g = _readable(
+          doc,
+          () => globalsFromCloud(doc.content, local: app.globals),
+        );
         app.replaceGlobals(g);
         settings.globals = true;
         stored = globalsDoc(g);
@@ -149,6 +158,27 @@ class CloudDocStore extends LocalDocStore {
     onStored?.call(doc.key, stored);
     return stored;
   }
+
+  /// [parse] of a document from the cloud, or [DocumentRejectedException]
+  /// when its content is not in a shape this app reads: the sync reports
+  /// it and goes on, and this device's copy is left as it was.
+  static T _readable<T>(LocalDoc doc, T Function() parse) {
+    try {
+      return parse();
+    } on TypeError catch (e) {
+      throw _rejected(doc, e);
+    } on FormatException catch (e) {
+      throw _rejected(doc, e);
+    } on ArgumentError catch (e) {
+      throw _rejected(doc, e);
+    }
+  }
+
+  static DocumentRejectedException _rejected(LocalDoc doc, Object e) =>
+      DocumentRejectedException(
+        '"${doc.title.isEmpty ? doc.id : doc.title}" from Dhiva Cloud '
+        'could not be read by this version of ApiWorkbench ($e).',
+      );
 
   /// Removes an item deleted in the cloud, only if it syncs here. The
   /// globals are never cleared: a deletion in the cloud turns their sync
@@ -183,7 +213,7 @@ class CloudDocStore extends LocalDocStore {
     if (settings.deleted.contains(k)) return false;
     // Turned off: what the cloud does with it stays out of this device.
     if (settings.stopped.contains(k)) return true;
-    return switch (key.kind) {
+    final here = switch (key.kind) {
       // A synced item that is missing without having been deleted (a file
       // that could not be read) counts as present, so it is never deleted
       // in the cloud on that account.
@@ -194,6 +224,9 @@ class CloudDocStore extends LocalDocStore {
         _environment(key.id) != null || settings.environments.contains(key.id),
       _ => false,
     };
+    // Unless the person asked for items from other devices, one this
+    // device has never had is passed over as if it were here, unsynced.
+    return here || !settings.receive;
   }
 
   /// The copy kept when a collection or environment changed both here and

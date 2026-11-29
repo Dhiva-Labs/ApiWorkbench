@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/cloud/cloud_settings.dart';
 import '../services/cloud/keychain_token_store.dart';
+import '../services/cloud/rescan_sync_state.dart';
 import '../services/secret_fields.dart';
 import '../services/secret_store.dart';
 import '../services/storage.dart';
@@ -47,7 +48,6 @@ class CloudController extends ChangeNotifier {
     this._app,
     this._storage, {
     this.clientFactory,
-    this.openBrowser,
     this.saveDelay = const Duration(milliseconds: 400),
     this.localChangeDelay = const Duration(seconds: 2),
   });
@@ -58,8 +58,10 @@ class CloudController extends ChangeNotifier {
   /// Makes the cloud client; the keychain-backed default when null.
   final CloudClientFactory? clientFactory;
 
-  /// Shows the sign-in page; `url_launcher` when null.
-  final BrowserOpener? openBrowser;
+  /// Shows the sign-in page; `url_launcher` when null. Replaced in tests,
+  /// which play the browser.
+  @visibleForTesting
+  BrowserOpener? openBrowser;
 
   /// How long after a local save the synced items are compared again.
   final Duration saveDelay;
@@ -192,8 +194,12 @@ class CloudController extends ChangeNotifier {
         appName: 'ApiWorkbench',
         deviceName: _deviceName(),
         tokenStore: KeychainTokenStore(_storage.secrets),
-        syncStateStore: FileSyncStateStore(
-          File(p.join(dir.path, cloudSyncStateFile)),
+        syncStateStore: RescanSyncState(
+          FileSyncStateStore(File(p.join(dir.path, cloudSyncStateFile))),
+          rescan: settings.rescan.contains,
+          onRescanned: (ws) async {
+            if (settings.rescan.remove(ws)) await _saveSettings();
+          },
         ),
       ),
     );
@@ -383,6 +389,17 @@ class CloudController extends ChangeNotifier {
     settings.globals = on;
     final key = DocKey(DocKinds.awGlobals, 'globals').toString();
     on ? settings.stopped.remove(key) : settings.stopped.add(key);
+    await _chosen();
+  }
+
+  /// Whether items other devices sync to the workspace come here. Turning
+  /// it on reads the workspace's changes from the start once, so items
+  /// passed over while it was off come in too.
+  Future<void> setReceive(bool on) async {
+    if (!isSignedIn || settings.receive == on) return;
+    settings.receive = on;
+    final ws = settings.workspaceId;
+    if (on && ws != null) settings.rescan.add(ws);
     await _chosen();
   }
 

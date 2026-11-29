@@ -227,16 +227,14 @@ class _DhivaCloudSectionState extends State<DhivaCloudSection> {
       const SizedBox(height: 8),
       LabelWithHelp(
         'Sync these',
-        'Each item is off until you turn it on. Items another device syncs '
-            'to this workspace arrive here turned on. Turning one off stops '
-            'syncing it and leaves both copies as they are.',
+        'Each item is off until you turn it on. Turning one off stops '
+            'syncing it and leaves both copies as they are; deleting a synced '
+            'item here deletes it on your other devices too.',
         style: TextStyle(fontSize: 12.5, color: Palette.textDim),
       ),
       const SizedBox(height: 4),
-      if (state.collections.isEmpty &&
-          state.environments.isEmpty &&
-          state.globals.isEmpty)
-        Text('No collections, environments or globals yet.', style: _small),
+      if (state.collections.isEmpty && state.environments.isEmpty)
+        Text('No collections or environments here yet.', style: _small),
       for (final c in state.collections)
         _switchRow(
           c.name,
@@ -259,6 +257,13 @@ class _DhivaCloudSectionState extends State<DhivaCloudSection> {
             'variable${state.globals.length == 1 ? '' : 's'}',
         cloud.settings.globals,
         hasWorkspace ? cloud.setGlobalsSync : null,
+      ),
+      _switchRow(
+        'From other devices',
+        'Bring here the collections and environments your other devices '
+            'sync to this workspace, and keep them in sync.',
+        cloud.settings.receive,
+        hasWorkspace ? cloud.setReceive : null,
       ),
       const SizedBox(height: 10),
       Row(

@@ -189,6 +189,30 @@ void main() {
     expect((await store.list()).single.id, 'new-1');
   });
 
+  test(
+    'content this app cannot read is rejected, and changes nothing',
+    () async {
+      plant();
+      state.cloud.settings.collections.add('col-1');
+      await expectLater(
+        store.write(
+          const LocalDoc(
+            kind: DocKinds.awCollection,
+            id: 'col-1',
+            title: 'Orders',
+            content: {'requests': 'not a list'},
+          ),
+        ),
+        throwsA(isA<DocumentRejectedException>()),
+      );
+      expect(state.collectionById('col-1')!.name, 'Orders');
+      expect(
+        state.collectionById('col-1')!.auth.bearerToken,
+        'col-bearer-0001',
+      );
+    },
+  );
+
   test('a deletion from the cloud removes only an item that syncs', () async {
     plant();
     await store.remove(colKey('col-1'));
@@ -234,11 +258,27 @@ void main() {
       expect(await store.exists(colKey('col-1')), isFalse);
 
       // Turned off: what happens in the cloud stays out.
-      state.cloud.settings.stopped.add('aw.collection/gone');
+      state.cloud.settings
+        ..stopped.add('aw.collection/gone')
+        ..receive = true;
       expect(await store.exists(colKey('gone')), isTrue);
       expect(await store.exists(colKey('never-here')), isFalse);
     },
   );
+
+  test('items from other devices come in only when asked for', () async {
+    // Passed over as if present here, so the engine does not bring it in.
+    expect(await store.exists(colKey('from-elsewhere')), isTrue);
+    expect(await store.exists(envKey('from-elsewhere')), isTrue);
+    state.cloud.settings.receive = true;
+    expect(await store.exists(colKey('from-elsewhere')), isFalse);
+    expect(await store.exists(envKey('from-elsewhere')), isFalse);
+    // The globals never come in unless their own switch is on.
+    expect(
+      await store.exists(const DocKey(DocKinds.awGlobals, 'globals')),
+      isTrue,
+    );
+  });
 
   test(
     'a conflict copy is named "(conflict)" and keeps the credentials',
