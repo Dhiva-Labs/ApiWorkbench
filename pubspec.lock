@@ -156,7 +156,7 @@ packages:
   dhiva_cloud:
     dependency: "direct main"
     description:
-      path: "../developer-cloud/clients/dart/dhiva_cloud"
+      path: "packages/dhiva_cloud"
       relative: true
     source: path
     version: "0.1.0"

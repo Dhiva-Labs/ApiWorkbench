@@ -1,6 +1,6 @@
 # Privacy Policy: ApiWorkbench
 
-Last updated: 31 October 2026
+Last updated: 30 November 2026
 
 ApiWorkbench is an API client made by Dhiva Labs. This policy covers the app
 on every platform it ships on (Windows, including the Microsoft Store build,
@@ -8,9 +8,11 @@ Linux, macOS, Android and iOS).
 
 ## Summary
 
-ApiWorkbench has no accounts, analytics, telemetry, advertising or crash
-reporting. It sends network requests only when you ask it to, only to the
-addresses you enter, and nothing is sent to Dhiva Labs.
+ApiWorkbench needs no account and has no analytics, telemetry, advertising
+or crash reporting. It sends network requests only when you ask it to, only
+to the addresses you enter. Nothing is sent to Dhiva Labs unless you choose
+to sign in to the optional Dhiva Cloud service and turn on sync for an item;
+"Optional: Dhiva Cloud" below says exactly what is sent then.
 
 ## Data stored on your device
 
@@ -100,7 +102,10 @@ If you sign in:
   of credential headers (such as Authorization and Cookie, and the Set-Cookie
   headers of saved examples), protocol passwords, the values of variables
   marked secret, and the current values of all variables. A field that only
-  names a variable, such as `{{token}}`, is kept.
+  names a variable, such as `{{token}}`, is kept. A password or key typed
+  straight into a URL, a parameter or a body, rather than into an auth
+  setting or a secret variable, is uploaded as typed: keep such values in
+  secret variables if an item will be synced.
 - **Never uploaded:** cookies, request history, collection history, settings,
   Chaos Mode sounds, load test logs, and any item you did not turn on.
 - **Where it goes:** to the Dhiva Cloud server you sign in to, which is
@@ -123,8 +128,9 @@ workspace and which items sync) and, while signed in, `cloud-sync.json`
 
 ## Children
 
-ApiWorkbench does not collect personal information from anyone, including
-children.
+The app itself collects no personal information from anyone, including
+children. If you sign in to Dhiva Cloud, the account you sign in with is
+held by that service under its own privacy policy.
 
 ## Changes
 

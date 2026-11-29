@@ -70,7 +70,7 @@ dependencies:
   # it published or vendored first: this path is the developer-cloud
   # checkout next to this one.
   dhiva_cloud:
-    path: ../developer-cloud/clients/dart/dhiva_cloud
+    path: packages/dhiva_cloud
 
 dev_dependencies:
   integration_test:
