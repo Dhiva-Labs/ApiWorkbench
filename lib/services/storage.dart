@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -79,6 +80,15 @@ class Storage implements JsonStore {
   Future<File> _file(String name) async =>
       File('${(await _base()).path}/$name');
 
+  /// The data folder, created owner-only if it is not there yet.
+  Future<Directory> dataDir() => _base();
+
+  final _saves = StreamController<SecretDoc>.broadcast();
+
+  /// Each save of collections, environments or globals, as it is queued:
+  /// what Dhiva Cloud sync, when it is on, watches for local edits.
+  Stream<SecretDoc> get saves => _saves.stream;
+
   Future<void>? _opening;
 
   /// Prepares the data folder and the secret store, and moves secrets out
@@ -141,6 +151,7 @@ class Storage implements JsonStore {
   /// first. Should the secrets fit nowhere, the document is written with
   /// them, as older versions did, rather than lose them.
   Future<void> _saveDoc(String name, SecretDoc doc, Object json) {
+    if (doc != SecretDoc.settings) _saves.add(doc);
     final copy = deepCopyJson(json)!;
     final found = doc.extract(copy);
     final stripped = jsonEncode(copy); // snapshot now, write later

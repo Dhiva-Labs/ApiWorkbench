@@ -237,6 +237,39 @@ class SecretStore {
         return false;
       });
 
+  /// The keychain item [key], kept apart from the document entries (the
+  /// Dhiva Cloud session). Item calls run in turn with every other keychain
+  /// call: on Linux all values share one Secret Service item, and two
+  /// writes at once could lose one of them. Unlike [put] they never fall
+  /// back to the file: without a keychain they throw
+  /// [SecretBackendException].
+  Future<String?> readItem(String key) => _serial(() async {
+    final all = await _itemBackend(key).readAll().timeout(openTimeout);
+    return all[key];
+  });
+
+  /// Stores [value] as the keychain item [key]; see [readItem].
+  Future<void> writeItem(String key, String value) =>
+      _serial(() => _itemBackend(key).write(key, value).timeout(timeout));
+
+  /// Deletes the keychain item [key]; see [readItem].
+  Future<void> deleteItem(String key) =>
+      _serial(() => _itemBackend(key).delete(key).timeout(timeout));
+
+  SecretBackend _itemBackend(String key) {
+    // Document entries are this store's own; an item must not shadow one.
+    if (key.startsWith(keyPrefix)) {
+      throw ArgumentError.value(key, 'key', 'Reserved for document entries.');
+    }
+    final backend = _backend;
+    if (backend == null) {
+      throw SecretBackendException(
+        unavailableReason ?? 'This build has no keychain support.',
+      );
+    }
+    return backend;
+  }
+
   /// Writes one entry to the keychain; on failure switches to file mode.
   Future<bool> _writeKeychain(String name, Map<String, String> secrets) async {
     final backend = _backend;

@@ -29,6 +29,10 @@ const liveOAuth2TokenParams = {
 /// A value that is only a `{{variable}}`, or nothing: no secret in it.
 final _onlyVariable = RegExp(r'^\s*(\{\{[^{}]+\}\}\s*)?$');
 
+/// Whether [value] is only a `{{variable}}` reference (or nothing), so it
+/// holds no secret of its own.
+bool namesOnlyAVariable(String value) => _onlyVariable.hasMatch(value);
+
 /// Every attribute name that holds a credential for some auth type. An
 /// auth keeps the attributes of a type it used before, so these are left
 /// out whatever its type is now.
