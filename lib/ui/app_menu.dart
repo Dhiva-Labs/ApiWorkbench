@@ -545,7 +545,8 @@ Future<void> showSettingsDialog(BuildContext context) async {
                   help:
                       'Optional. Sync the collections, environments and '
                       'globals you choose between your devices. Nothing is '
-                      'sent anywhere until you sign in and turn items on.',
+                      'sent until you sign in, and nothing is uploaded until '
+                      'you turn items on.',
                   [DhivaCloudSection(state: state)],
                 ),
                 _section(

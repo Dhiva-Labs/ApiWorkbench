@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Releases before 1.3.1 are described on the
 [releases page](https://github.com/Dhiva-Labs/ApiWorkbench/releases).
 
+## [Unreleased]
+
+### Added
+
+- **Optional Dhiva Cloud sync** (Settings > Dhiva Cloud). Sign in to sync the
+  collections, environments and globals you choose between your devices, or
+  with a self-hosted server. Nothing changes for anyone who does not sign in:
+  no prompt, and no request to Dhiva Labs. Every item starts off; uploads
+  leave out credentials, secret values, current values, cookies and history.
+  The session is kept in the system keychain. Signing out leaves your data as
+  it is.
+
 ## [1.5.0] - 2026-11-20
 
 The security release: credentials stay with the server they were meant for,
