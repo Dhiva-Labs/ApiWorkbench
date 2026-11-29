@@ -73,6 +73,54 @@ All network traffic is started by you:
 
 The app makes no other connections: no update checks, no usage reporting.
 
+## Optional: Dhiva Cloud
+
+ApiWorkbench works fully without an account. Dhiva Cloud, a service made by
+Dhiva Labs, can sync items you choose between your devices. It is off until
+you sign in under Settings > Dhiva Cloud. Until then the app sends nothing to
+Dhiva Cloud or anywhere else at Dhiva Labs, and does not check whether it is
+there.
+
+If you sign in:
+
+- **Signing in** opens the Dhiva Cloud sign-in page in your browser; the app
+  never sees your password. It listens briefly on 127.0.0.1 for the browser to
+  come back, then keeps the session it receives in your system keychain, never
+  in the data folder. The name of your computer is sent once, so you can tell
+  this install apart under "Connected apps".
+- **Signing in alone uploads nothing.** Each collection and environment, and
+  the globals, sync only once you turn them on; every switch starts off.
+  "From other devices" brings in the items your other devices sync, only if
+  you turn it on.
+- **What is uploaded**, for each item you turn on: the collection (its name,
+  folders, variables, and requests with their URLs, parameters, headers,
+  bodies, scripts, tests and saved examples), the environment (its name and
+  variables) or the globals. Before anything leaves your device the app
+  removes the passwords, tokens, keys and secrets in auth settings, the values
+  of credential headers (such as Authorization and Cookie, and the Set-Cookie
+  headers of saved examples), protocol passwords, the values of variables
+  marked secret, and the current values of all variables. A field that only
+  names a variable, such as `{{token}}`, is kept.
+- **Never uploaded:** cookies, request history, collection history, settings,
+  Chaos Mode sounds, load test logs, and any item you did not turn on.
+- **Where it goes:** to the Dhiva Cloud server you sign in to, which is
+  `https://cloud.dhivalabs.com` unless you enter the address of a self-hosted
+  one. It is stored in the workspace you pick, where that workspace's members
+  can see it, and changes made on your other devices come back to this one.
+  Scripts that arrive this way, new or changed, run only after you allow them,
+  as with imports.
+- **While signed in** with something turned on, the app keeps a connection to
+  that server to hear about changes, and syncs after you edit a synced item.
+- **Signing out** revokes the session on the server, removes it from the
+  keychain, turns every item's sync off and ends all contact with Dhiva Cloud.
+  Your collections, environments and globals stay on this device exactly as
+  they were. Copies already uploaded stay in the workspace until they are
+  deleted there.
+
+For this, the data folder also holds `cloud.json` (the server address, the
+workspace and which items sync) and, while signed in, `cloud-sync.json`
+(revision numbers and checksums of synced items, no content).
+
 ## Children
 
 ApiWorkbench does not collect personal information from anyone, including
