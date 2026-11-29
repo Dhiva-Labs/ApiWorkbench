@@ -142,6 +142,7 @@ class CloudController extends ChangeNotifier {
   Future<void> _init() async {
     settings = await CloudSettings.load(_storage);
     if (_disposed) return;
+    // Local only, unless a sign-in left a session: then sync resumes.
     if (settings.signedIn) await _restore();
     _notify();
   }
@@ -196,7 +197,7 @@ class CloudController extends ChangeNotifier {
         tokenStore: KeychainTokenStore(_storage.secrets),
         syncStateStore: RescanSyncState(
           FileSyncStateStore(File(p.join(dir.path, cloudSyncStateFile))),
-          rescan: settings.rescan.contains,
+          rescan: (ws) => settings.rescan.contains(ws),
           onRescanned: (ws) async {
             if (settings.rescan.remove(ws)) await _saveSettings();
           },
@@ -338,8 +339,8 @@ class CloudController extends ChangeNotifier {
 
   // ----------------------------------------------------------- workspaces
 
-  /// Loads the workspaces the person can open, and picks the first when
-  /// none is chosen. Picking one uploads nothing.
+  /// Loads the workspaces the person can open, and picks one they can
+  /// edit when none is chosen. Picking one uploads nothing.
   Future<void> loadWorkspaces() async {
     final cloud = _cloud;
     if (cloud == null || !isSignedIn || loadingWorkspaces) return;
@@ -350,9 +351,13 @@ class CloudController extends ChangeNotifier {
       final list = await cloud.api.workspaces();
       workspaces = list;
       if (settings.workspaceId == null && list.isNotEmpty) {
+        final pick = list.firstWhere(
+          (w) => w.canWrite,
+          orElse: () => list.first,
+        );
         settings
-          ..workspaceId = list.first.id
-          ..workspaceName = list.first.name;
+          ..workspaceId = pick.id
+          ..workspaceName = pick.name;
         await _saveSettings();
       }
     } on DhivaCloudException catch (e) {
@@ -476,6 +481,16 @@ class CloudController extends ChangeNotifier {
   /// Starts or stops the engine to match the choices. Never runs while
   /// signed out or with nothing turned on.
   Future<void> _reconcile() => _serial(() async {
+    try {
+      await _startOrStop();
+    } catch (e) {
+      error = 'Sync could not start: $e';
+      await _stopEngine();
+    }
+    _notify();
+  });
+
+  Future<void> _startOrStop() async {
     if (!_shouldSync) return _stopEngine();
     final current = _engine;
     if (current != null && current.workspaceId == settings.workspaceId) {
@@ -502,16 +517,14 @@ class CloudController extends ChangeNotifier {
     _reportSub = engine.reports.listen(_onReport);
     _known = await _hashes(store);
     _savesSub = _storage.saves.listen((_) => _scheduleCheck());
-    syncing = true;
-    _notify();
     try {
-      await engine.start(); // catches up once, then follows the feed
+      // Catches up once the event feed connects, then follows it.
+      await engine.start();
     } on DhivaCloudException catch (e) {
       error = e.message;
-      syncing = false;
       await _stopEngine();
     }
-  });
+  }
 
   Future<void> _stopEngine() async {
     _saveTimer?.cancel();
@@ -521,7 +534,11 @@ class CloudController extends ChangeNotifier {
     final engine = _engine;
     _engine = null;
     _store = null;
-    await engine?.dispose();
+    try {
+      await engine?.dispose();
+    } catch (_) {
+      // It stops with the session either way.
+    }
     await _reportSub?.cancel();
     _reportSub = null;
     syncing = false;
@@ -606,7 +623,14 @@ class CloudController extends ChangeNotifier {
     final engine = _engine;
     final store = _store;
     if (engine == null || store == null) return;
-    final now = await _hashes(store);
+    final Map<DocKey, String> now;
+    try {
+      now = await _hashes(store);
+    } catch (_) {
+      // The sync itself reports what cannot be read; just wake it.
+      if (identical(engine, _engine)) engine.localChanged();
+      return;
+    }
     if (mapEquals(now, _known)) return;
     _known = now;
     if (identical(engine, _engine)) engine.localChanged();
@@ -616,7 +640,11 @@ class CloudController extends ChangeNotifier {
 
   Future<void> _saveSettings() async {
     if (_disposed) return;
-    await settings.save(_storage);
+    try {
+      await settings.save(_storage);
+    } catch (_) {
+      error = 'The Dhiva Cloud choices could not be saved.';
+    }
   }
 
   Future<void> _serial(Future<void> Function() step) {
@@ -639,9 +667,13 @@ class CloudController extends ChangeNotifier {
     unawaited(_savesSub?.cancel());
     unawaited(_authSub?.cancel());
     unawaited(() async {
-      await engine?.dispose();
-      await _reportSub?.cancel();
-      await _cloud?.close();
+      try {
+        await engine?.dispose();
+        await _reportSub?.cancel();
+        await _cloud?.close();
+      } catch (_) {
+        // The app is closing; the session stays stored.
+      }
     }());
     super.dispose();
   }

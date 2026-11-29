@@ -335,6 +335,15 @@ class _DhivaCloudSectionState extends State<DhivaCloudSection> {
             }
           },
         ),
+        if (chosen == null && cloud.settings.workspaceId != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'The workspace "${cloud.settings.workspaceName ?? ''}" is no '
+              'longer open to this account. Pick another to keep syncing.',
+              style: _small.copyWith(color: Palette.warning),
+            ),
+          ),
         if (chosen != null && !chosen.canWrite)
           Padding(
             padding: const EdgeInsets.only(top: 4),
