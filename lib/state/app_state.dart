@@ -16,6 +16,7 @@ import '../services/storage.dart';
 import '../services/var_scopes.dart';
 import '../services/version_history.dart';
 import '../ui/help_tip.dart';
+import 'cloud_controller.dart';
 import 'console_log.dart';
 
 /// One open editor tab: a working copy of a request plus its latest response.
@@ -48,13 +49,24 @@ abstract interface class TabSession {
 }
 
 class AppState extends ChangeNotifier {
-  AppState({Storage? storage, SoundService? sounds})
+  AppState({Storage? storage, SoundService? sounds, this.cloudClients})
     : _storage = storage ?? Storage(),
       sounds = sounds ?? SoundService() {
     _init();
   }
 
   final Storage _storage;
+
+  /// Makes the Dhiva Cloud client; injected in tests.
+  final CloudClientFactory? cloudClients;
+
+  /// Optional Dhiva Cloud sign-in and sync. Builds no cloud client and
+  /// makes no request until the person signs in (Settings > Dhiva Cloud).
+  late final CloudController cloud = CloudController(
+    this,
+    _storage,
+    clientFactory: cloudClients,
+  );
   final HttpService http = HttpService();
 
   /// Where credentials are kept: the system keychain or, without one, an
@@ -85,6 +97,7 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _exchangeSub?.cancel();
+    cloud.dispose();
     for (final t in tabs) {
       _closeSession(t);
     }
@@ -192,6 +205,8 @@ class AppState extends ChangeNotifier {
     if (tabs.isEmpty) newTab();
     loaded = true;
     notifyListeners();
+    // Local only: reads cloud.json, and the keychain only after a sign-in.
+    unawaited(cloud.init());
   }
 
   /// Writes everything that is saved lazily (cookies, collection history,
@@ -276,6 +291,12 @@ class AppState extends ChangeNotifier {
     }
     if (n > 0) updateGlobals();
     return n;
+  }
+
+  /// Replaces the globals (with those from Dhiva Cloud) and saves them.
+  void replaceGlobals(List<KV> next) {
+    globals = next;
+    updateGlobals();
   }
 
   /// Persists after editing [globals] in place.
@@ -567,6 +588,19 @@ class AppState extends ChangeNotifier {
 
   void deleteCollection(CollectionModel c) {
     collections.remove(c);
+    cloud.collectionDeleted(c.id);
+    _persistCollections();
+  }
+
+  /// Stores a collection that came from Dhiva Cloud: replaces the one with
+  /// its id where it is, or adds it.
+  void putCollection(CollectionModel c) {
+    final at = collections.indexWhere((x) => x.id == c.id);
+    if (at >= 0) {
+      collections[at] = c;
+    } else {
+      collections.add(c);
+    }
     _persistCollections();
   }
 
@@ -629,6 +663,19 @@ class AppState extends ChangeNotifier {
   void deleteEnvironment(EnvironmentModel e) {
     environments.remove(e);
     if (activeEnvironmentId == e.id) activeEnvironmentId = null;
+    cloud.environmentDeleted(e.id);
+    _persistEnvironments();
+  }
+
+  /// Stores an environment that came from Dhiva Cloud, like
+  /// [putCollection].
+  void putEnvironment(EnvironmentModel e) {
+    final at = environments.indexWhere((x) => x.id == e.id);
+    if (at >= 0) {
+      environments[at] = e;
+    } else {
+      environments.add(e);
+    }
     _persistEnvironments();
   }
 

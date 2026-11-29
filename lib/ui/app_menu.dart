@@ -17,6 +17,7 @@ import 'cookies_dialog.dart';
 import 'export_dialog.dart';
 import 'help_tip.dart';
 import 'import_dialog.dart';
+import 'settings/cloud_section.dart';
 import 'settings/network_section.dart';
 import 'settings/secret_storage_notice.dart';
 
@@ -537,6 +538,15 @@ Future<void> showSettingsDialog(BuildContext context) async {
                       (v) => setLocal(() => verifySsl = v),
                     ),
                   ],
+                ),
+                _section(
+                  Icons.cloud_outlined,
+                  'Dhiva Cloud',
+                  help:
+                      'Optional. Sync the collections, environments and '
+                      'globals you choose between your devices. Nothing is '
+                      'sent anywhere until you sign in and turn items on.',
+                  [DhivaCloudSection(state: state)],
                 ),
                 _section(
                   Icons.casino_outlined,
