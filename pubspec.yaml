@@ -65,6 +65,12 @@ dependencies:
   # scripts, issue #10).
   quickjs_ffi:
     path: packages/quickjs_ffi
+  # Optional Dhiva Cloud sign-in and sync (Settings > Dhiva Cloud). Makes no
+  # request of any kind until the person signs in. Store and CI builds need
+  # it published or vendored first: this path is the developer-cloud
+  # checkout next to this one.
+  dhiva_cloud:
+    path: ../developer-cloud/clients/dart/dhiva_cloud
 
 dev_dependencies:
   integration_test:
@@ -79,6 +85,8 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   msix: ^3.18.0
+  # MockClient, for the Dhiva Cloud privacy test.
+  http: ^1.2.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
