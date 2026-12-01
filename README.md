@@ -335,3 +335,7 @@ Monthly sponsors at $10 and up are listed here:
 <!-- sponsors -->
 *Be the first: [sponsor Dhiva Labs](https://github.com/sponsors/Dhiva-Labs).*
 <!-- sponsors -->
+
+## License
+
+MIT. See [LICENSE](LICENSE).
