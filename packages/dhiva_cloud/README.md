@@ -113,19 +113,24 @@ sequences on two devices and checks both converge with the server
 (`DHIVA_SYNC_SEED=<n>` explores another seed).
 
 Integration tests (tag `integration`) run against a real server and skip
-unless `DHIVA_CLOUD_TEST_URL` is set:
+unless `DHIVA_CLOUD_TEST_URL` (the server's public URL) and
+`DHIVA_CLOUD_TEST_MAIL_LOG` (its log file, where a server without a mail
+server writes the confirmation link each new account must open) are set:
 
 ```sh
-# from the repository root
+# from the repository root, with a database of its own
 cargo build -p dcloud-server
-DCLOUD_DATABASE_URL=postgres://dcloud:dcloud@127.0.0.1:54329/dcloud \
-DCLOUD_BIND=127.0.0.1:8793 DCLOUD_PUBLIC_URL=http://127.0.0.1:8793 \
-  target/debug/dhiva-cloud &
+DCLOUD_DATABASE_URL=postgres://dcloud:dcloud@127.0.0.1:54329/dcloud_dart_it \
+DCLOUD_BIND=127.0.0.1:8793 DCLOUD_PUBLIC_URL=http://localhost:8793 \
+DCLOUD_MASTER_KEY="$(openssl rand -base64 32)" \
+  target/debug/dhiva-cloud > /tmp/dhiva-cloud-it.log 2>&1 &
 
 cd clients/dart/dhiva_cloud
-DHIVA_CLOUD_TEST_URL=http://127.0.0.1:8793 dart test -t integration
-# the sync ones also need the sync module on the server:
-DHIVA_CLOUD_TEST_URL=http://127.0.0.1:8793 DHIVA_CLOUD_TEST_SYNC=1 dart test -t sync-server
+DHIVA_CLOUD_TEST_URL=http://localhost:8793 \
+DHIVA_CLOUD_TEST_MAIL_LOG=/tmp/dhiva-cloud-it.log \
+DHIVA_CLOUD_TEST_SYNC=1 dart test -t integration
 ```
 
-Each run signs up a fresh account with a unique email.
+Each test file signs up a fresh account with a unique email.
+`docs/clients/dart.md` ("Running the package's integration tests") has the
+whole procedure, including creating and dropping the database.

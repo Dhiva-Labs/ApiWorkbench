@@ -9,6 +9,7 @@ import 'package:api_workbench/state/app_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
+import 'support/cloud_mail.dart';
 import 'support/fake_keychain.dart';
 import 'support/secret_fixtures.dart';
 import 'support/temp_dir.dart';
@@ -16,6 +17,7 @@ import 'support/temp_dir.dart';
 /// Against a real Dhiva Cloud server, which this test does not start:
 ///
 ///     DHIVA_CLOUD_TEST_URL=http://127.0.0.1:8795 \
+///     DHIVA_CLOUD_TEST_MAIL_LOG=/path/to/that-server.log \
 ///       flutter test test/cloud_real_server_test.dart
 ///
 /// Each run signs up a fresh account with a unique email.
@@ -24,7 +26,8 @@ final Uri? server = () {
   return raw == null || raw.isEmpty ? null : Uri.parse(raw);
 }();
 
-/// Plays the person at the dashboard in a browser: signs up, then approves
+/// Plays the person at the dashboard in a browser: signs up, confirms the
+/// address from the mailed link, then approves
 /// the app on the consent screen, sending the session cookie and the
 /// dashboard's own Origin as a browser would.
 class Dashboard {
@@ -54,12 +57,25 @@ class Dashboard {
       }),
     );
     expect(r.statusCode, 201, reason: r.body);
-    final cookie = RegExp(
-      r'dc_session=([^;]+)',
-    ).firstMatch(r.headers['set-cookie'] ?? '');
-    _cookie = 'dc_session=${cookie!.group(1)}';
+    _cookie = sessionCookie(r.headers['set-cookie'] ?? '');
     final me = jsonDecode(r.body) as Map<String, Object?>;
     workspaceId = ((me['workspaces'] as List).first as Map)['id'] as String;
+    await _confirm(email);
+  }
+
+  /// Opens the confirmation link mailed at sign-up with this browser's
+  /// session, which confirms the address and keeps the password; until
+  /// then the account cannot approve an app.
+  Future<void> _confirm(String email) async {
+    final token = await mailedConfirmation(email);
+    final response = await _http.post(
+      base.resolve('/v1/auth/verify-email'),
+      headers: _headers,
+      body: jsonEncode({'token': token}),
+    );
+    if (response.statusCode != 204) {
+      throw StateError('verify-email: ${response.statusCode} ${response.body}');
+    }
   }
 
   Future<void> consent(Uri authorizeUrl) async {
@@ -202,9 +218,7 @@ void main() {
       );
       expect(b.state.collectionById('col-1')!.name, 'Orders v2');
     },
-    skip: server == null
-        ? 'Set DHIVA_CLOUD_TEST_URL to run against a real server.'
-        : false,
+    skip: cloudSkipReason(server) ?? false,
     timeout: const Timeout(Duration(minutes: 2)),
   );
 }

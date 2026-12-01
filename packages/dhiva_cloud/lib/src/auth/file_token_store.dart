@@ -5,11 +5,12 @@ import 'token_store.dart';
 
 /// A [TokenStore] in one JSON file, for command-line tools and tests.
 ///
-/// **This is not a keychain.** The tokens are written in plain text. The
-/// file is readable only by its owner on Linux, macOS, Android and iOS;
-/// on Windows it relies on the folder's inherited permissions. A desktop
-/// or mobile app should implement [TokenStore] over the platform's secure
-/// storage instead.
+/// **This is not a keychain.** The tokens are written in plain text. On
+/// Linux, macOS, Android and iOS only the owner can read them, during a
+/// write as well as after it: each write happens in a folder only the owner
+/// can open and is then renamed into place. On Windows the file relies on
+/// the folder's inherited permissions. A desktop or mobile app should
+/// implement [TokenStore] over the platform's secure storage instead.
 class FileTokenStore implements TokenStore {
   /// Creates a store that keeps the session in [file].
   FileTokenStore(this.file);

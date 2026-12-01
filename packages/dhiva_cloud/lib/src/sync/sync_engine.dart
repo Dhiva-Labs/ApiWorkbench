@@ -98,12 +98,23 @@ class SyncEngine {
   final int? pageSize;
 
   final _reports = StreamController<SyncReport>.broadcast();
+  final _feedChanges = StreamController<void>.broadcast();
 
   bool _syncing = false;
   Completer<SyncReport>? _current;
   Completer<SyncReport>? _followUp;
 
   FeedWatcher? _watcher;
+
+  /// The session [_watcher] was started for.
+  int? _watcherEpoch;
+
+  /// A `too_many_feeds` wait a stopped watcher had not seen out, and the
+  /// session it was for. [start] hands it to the next watcher of the same
+  /// session, so stopping and starting again does not ask the server any
+  /// sooner; someone else signing in is not held to it.
+  ({int epoch, DateTime until})? _feedWait;
+
   StreamSubscription<AuthState>? _authSub;
   Timer? _localTimer;
   Timer? _eventTimer;
@@ -115,6 +126,21 @@ class SyncEngine {
 
   /// Whether automatic sync is on.
   bool get isWatching => _watcher != null;
+
+  /// Whether the workspace's live feed is open now. While automatic sync is
+  /// on and it is not, the engine polls for changes every [pollInterval].
+  bool get isLive => _watcher?.isLive ?? false;
+
+  /// When automatic sync will next ask for the live feed, if the server
+  /// last answered that this account already has as many open as it allows
+  /// (`429 too_many_feeds`); otherwise null. Until then changes arrive by
+  /// polling, every [pollInterval]. An app can say so, and that closing
+  /// dashboard tabs or other apps that follow a workspace makes room.
+  DateTime? get tooManyFeedsUntil => _watcher?.tooManyFeedsUntil;
+
+  /// An event whenever [isLive] or [tooManyFeedsUntil] may have changed,
+  /// for a status line that shows how the workspace is followed.
+  Stream<void> get feedChanges => _feedChanges.stream;
 
   /// Whether a sync is running now.
   bool get isSyncing => _syncing;
@@ -205,11 +231,20 @@ class SyncEngine {
   Future<void> start() async {
     if (_disposed) throw StateError('This sync engine has been disposed.');
     if (_watcher != null) return;
-    await _sessions.requireEpoch();
+    final epoch = await _sessions.requireEpoch();
     if (_watcher != null) return;
     _authSub = _sessions.states.listen((state) {
       if (state is! SignedIn) unawaited(stop());
     });
+    final carried = _feedWait;
+    _feedWait = null;
+    final wait =
+        carried != null &&
+            carried.epoch == epoch &&
+            carried.until.isAfter(DateTime.now())
+        ? carried.until
+        : null;
+    _watcherEpoch = epoch;
     final watcher = _watcher = FeedWatcher(
       transport: _transport,
       wire: _wire,
@@ -217,9 +252,12 @@ class SyncEngine {
       workspaceId: workspaceId,
       onDocChanged: _onDocChanged,
       onCatchUp: _onEvent,
+      onStateChanged: _feedChanged,
       maxBackoff: pollInterval,
+      tooManyFeedsUntil: wait,
     );
     watcher.start();
+    if (wait != null) _feedChanged();
   }
 
   /// Turns automatic sync off. A sync already running finishes.
@@ -230,9 +268,28 @@ class SyncEngine {
     _eventTimer = null;
     final watcher = _watcher;
     _watcher = null;
+    if (watcher != null) _keepFeedWait(watcher);
     await _authSub?.cancel();
     _authSub = null;
     await watcher?.stop();
+    if (watcher != null) {
+      // A refusal that arrived while the watcher was stopping counts too,
+      // unless a new watcher has started meanwhile.
+      if (_watcher == null) _keepFeedWait(watcher);
+      _feedChanged();
+    }
+  }
+
+  void _keepFeedWait(FeedWatcher watcher) {
+    final until = watcher.tooManyFeedsUntil;
+    final epoch = _watcherEpoch;
+    _feedWait = until == null || epoch == null
+        ? null
+        : (epoch: epoch, until: until);
+  }
+
+  void _feedChanged() {
+    if (!_feedChanges.isClosed) _feedChanges.add(null);
   }
 
   /// Tells the engine the app saved a change to a synced document (or
@@ -310,5 +367,6 @@ class SyncEngine {
       }
     }
     await _reports.close();
+    await _feedChanges.close();
   }
 }
