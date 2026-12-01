@@ -9,6 +9,19 @@
 A fast, keyboard-friendly API client in the spirit of Postman — one Flutter
 codebase for **Linux, Windows, macOS, Android and iOS**.
 
+![ApiWorkbench sending a GET request and showing the JSON response](docs/screenshots/request-response-light.png)
+
+**Install on Linux:** `sudo snap install apiworkbench` (other packages: see [Install](#install)).
+
+**Demo:** [watch the 90-second video](https://www.youtube.com/watch?v=DmcvMX-SLBQ).
+
+<p>
+<img src="docs/screenshots/request-response-dark.png" alt="The same request in the dark theme" width="49%">
+<img src="docs/screenshots/settings.png" alt="The Settings dialog with theme, HTTP version and TLS options" width="49%">
+</p>
+
+*Left: the same request and response in the dark theme. Right: the Settings dialog with theme, mode, HTTP version, timeouts and TLS verification.*
+
 **Documentation:** step-by-step guides at [learn.dhivalabs.com](https://learn.dhivalabs.com/apiworkbench/): [install](https://learn.dhivalabs.com/apiworkbench/install) · [beginner guide](https://learn.dhivalabs.com/apiworkbench/first-request) · [troubleshooting](https://learn.dhivalabs.com/apiworkbench/troubleshooting). New to the topic? Try the [APIs and testing](https://learn.dhivalabs.com/tracks/apis/) learning track.
 
 ## Features
