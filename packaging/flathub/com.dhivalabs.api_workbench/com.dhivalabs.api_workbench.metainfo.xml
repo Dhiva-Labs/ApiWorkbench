@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.dhivalabs.api_workbench</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>ApiWorkbench</name>
+  <summary>Build and test HTTP requests</summary>
+  <description>
+    <p>A Postman-style workbench for APIs, with request collections and folders, environments and collection variables, and Postman import.</p>
+    <ul>
+      <li>Response assertions and captures</li>
+      <li>A collection runner</li>
+      <li>Load testing with call logs and HTML, CSV and JSON reports</li>
+      <li>Passwords and tokens kept in the system keychain</li>
+    </ul>
+    <p>Includes apiworkbench-cli, which runs a collection from the command line for CI.</p>
+  </description>
+  <launchable type="desktop-id">com.dhivalabs.api_workbench.desktop</launchable>
+  <provides>
+    <binary>apiworkbench</binary>
+    <binary>apiworkbench-cli</binary>
+  </provides>
+  <developer id="com.dhivalabs">
+    <name>Dhiva Labs</name>
+  </developer>
+  <url type="homepage">https://github.com/Dhiva-Labs/ApiWorkbench</url>
+  <url type="bugtracker">https://github.com/Dhiva-Labs/ApiWorkbench/issues</url>
+  <url type="vcs-browser">https://github.com/Dhiva-Labs/ApiWorkbench</url>
+  <branding>
+    <color type="primary" scheme_preference="light">#8fd9d4</color>
+    <color type="primary" scheme_preference="dark">#0b5f5f</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Request editor</caption>
+      <image>https://raw.githubusercontent.com/Dhiva-Labs/ApiWorkbench/2fefe0bb7fe0dd4f2c2bd07e6622bf652c2368e9/store/graphics/screenshots/phone/01-request-editor.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>JSON response viewer</caption>
+      <image>https://raw.githubusercontent.com/Dhiva-Labs/ApiWorkbench/2fefe0bb7fe0dd4f2c2bd07e6622bf652c2368e9/store/graphics/screenshots/phone/02-response-json.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Test results in the dark theme</caption>
+      <image>https://raw.githubusercontent.com/Dhiva-Labs/ApiWorkbench/2fefe0bb7fe0dd4f2c2bd07e6622bf652c2368e9/store/graphics/screenshots/phone/03-test-results-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Collection runner</caption>
+      <image>https://raw.githubusercontent.com/Dhiva-Labs/ApiWorkbench/2fefe0bb7fe0dd4f2c2bd07e6622bf652c2368e9/store/graphics/screenshots/phone/06-collection-runner-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Load test results</caption>
+      <image>https://raw.githubusercontent.com/Dhiva-Labs/ApiWorkbench/2fefe0bb7fe0dd4f2c2bd07e6622bf652c2368e9/store/graphics/screenshots/phone/07-load-test-results.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="1.5.0" date="2026-11-20">
+      <url type="details">https://github.com/Dhiva-Labs/ApiWorkbench/releases/tag/v1.5.0</url>
+      <description>
+        <p>The security release: credentials stay with the server they were meant for, imported collections can't act on your machine before you've looked at them, secrets live in the system keychain, and reports no longer carry them.</p>
+      </description>
+    </release>
+    <release version="1.4.0" date="2026-10-31"/>
+  </releases>
+</component>
