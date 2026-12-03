@@ -1,0 +1,78 @@
+id: com.dhivalabs.api_workbench
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: apiworkbench
+finish-args:
+  # GTK needs a display socket; fallback-x11 covers X11-only desktops.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # GPU acceleration for Flutter's renderer.
+  - --device=dri
+  # An API client: every request, socket and stream goes over the network.
+  - --share=network
+  # Chaos Mode plays its sound effects through the runtime's GStreamer.
+  - --socket=pulseaudio
+  # Passwords and tokens go to the desktop's Secret Service (GNOME Keyring,
+  # KWallet, KeePassXC) through the runtime's libsecret.
+  - --talk-name=org.freedesktop.secrets
+  # No filesystem access: imports, exports, reports, CA/client certificates
+  # and .proto files are chosen through the file chooser portal, whose
+  # document-portal paths stay valid across restarts.
+modules:
+  - name: apiworkbench
+    buildsystem: simple
+    sources:
+      # Upstream's prebuilt Flutter Linux bundle (the same build as the .deb,
+      # .rpm and AppImage of the release).
+      - type: archive
+        url: https://github.com/Dhiva-Labs/ApiWorkbench/releases/download/v1.5.0/ApiWorkbench-1.5.0-linux-x64.tar.gz
+        sha256: febe586cbc2a3759f555e8aa3ce37949b27c4f4e0b14c9662fb7edb8f56ad474
+        dest: bundle
+        only-arches: [x86_64]
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/Dhiva-Labs/ApiWorkbench/releases/latest
+          version-query: .tag_name | sub("^v"; "")
+          url-query: '"https://github.com/Dhiva-Labs/ApiWorkbench/releases/download/v" + $version + "/ApiWorkbench-" + $version + "-linux-x64.tar.gz"'
+      - type: archive
+        url: https://github.com/Dhiva-Labs/ApiWorkbench/releases/download/v1.5.0/ApiWorkbench-1.5.0-linux-arm64.tar.gz
+        sha256: 36de3837acdb2e9c5f80fbf75b91087b592fbe058f61229a2939df778cec9985
+        dest: bundle
+        only-arches: [aarch64]
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/Dhiva-Labs/ApiWorkbench/releases/latest
+          version-query: .tag_name | sub("^v"; "")
+          url-query: '"https://github.com/Dhiva-Labs/ApiWorkbench/releases/download/v" + $version + "/ApiWorkbench-" + $version + "-linux-arm64.tar.gz"'
+      - type: file
+        url: https://raw.githubusercontent.com/Dhiva-Labs/ApiWorkbench/2fefe0bb7fe0dd4f2c2bd07e6622bf652c2368e9/linux/packaging/icons/apiworkbench-256.png
+        sha256: 86f9d9df81a2c7db56dda9cec0caede183dccaae450d3cfb85b96e39a54b247c
+      - type: file
+        url: https://raw.githubusercontent.com/Dhiva-Labs/ApiWorkbench/2fefe0bb7fe0dd4f2c2bd07e6622bf652c2368e9/linux/packaging/icons/apiworkbench-512.png
+        sha256: 207b3871348d18290b5ef5785077d25788db7b3367f16c6560b84f881e86b451
+      # The repository has no LICENSE file; the Debian copyright file holds
+      # the copyright line and the MIT text.
+      - type: file
+        url: https://raw.githubusercontent.com/Dhiva-Labs/ApiWorkbench/2fefe0bb7fe0dd4f2c2bd07e6622bf652c2368e9/linux/packaging/debian/copyright
+        sha256: 2c79076e755a5dd268e40ebe07cf96b21c0588460e1bb451da1129d9251cf9cd
+      - type: file
+        path: com.dhivalabs.api_workbench.desktop
+      - type: file
+        path: com.dhivalabs.api_workbench.metainfo.xml
+    build-commands:
+      # libdartjni.so comes from an Android-only plugin, links the CI
+      # runner's libjvm.so by absolute path and is never loaded on Linux.
+      - rm -f bundle/lib/libdartjni.so
+      # Flutter finds lib/ and data/ next to its executable; the
+      # command-line runner loads its native libraries from the same lib/.
+      - install -d /app/lib /app/bin
+      - cp -a bundle /app/lib/apiworkbench
+      - ln -s ../lib/apiworkbench/apiworkbench /app/bin/apiworkbench
+      - ln -s ../lib/apiworkbench/apiworkbench-cli /app/bin/apiworkbench-cli
+      - install -Dm644 com.dhivalabs.api_workbench.desktop -t /app/share/applications
+      - install -Dm644 apiworkbench-256.png /app/share/icons/hicolor/256x256/apps/com.dhivalabs.api_workbench.png
+      - install -Dm644 apiworkbench-512.png /app/share/icons/hicolor/512x512/apps/com.dhivalabs.api_workbench.png
+      - install -Dm644 copyright /app/share/licenses/com.dhivalabs.api_workbench/LICENSE
+      - install -Dm644 com.dhivalabs.api_workbench.metainfo.xml -t /app/share/metainfo
