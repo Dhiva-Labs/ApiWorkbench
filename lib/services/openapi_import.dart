@@ -5,6 +5,7 @@ import 'package:yaml/yaml.dart';
 import '../models/models.dart';
 import 'http_reason.dart';
 import 'import_report.dart';
+import 'openapi_sync.dart';
 import 'schema_sample.dart';
 
 /// Parses [raw] as JSON, or as YAML when it is not JSON, into plain Dart maps
@@ -76,6 +77,12 @@ bool looksLikeOpenApi(Object? doc) {
 /// Imports an OpenAPI 3.0/3.1 or Swagger 2.0 document given as JSON or YAML
 /// text. Results accumulate into [into]. Throws [FormatException] when the
 /// text is not such a document.
+///
+/// References to other files are not followed here (there is nothing to
+/// read them from); `bundleOpenApi` in `openapi_fetch.dart` brings them in
+/// first for a file or URL. The collection records which operation each
+/// request came from ([CollectionModel.openApiSource]), for "Sync from
+/// spec".
 ImportReport importOpenApi(String raw, {ImportReport? into}) =>
     importOpenApiDocument(decodeJsonOrYaml(raw), into: into);
 
@@ -180,6 +187,24 @@ class _Importer {
   int webhooks = 0;
   int skippedTrace = 0;
 
+  /// Request id → how it was imported, for "Sync from spec".
+  final imported = <String, ImportedOperation>{};
+  final _opKeys = <String>{};
+
+  void _track(RequestModel m, String key) {
+    // Two templates that differ only in parameter names are one operation
+    // to OpenAPI as well; keep both requests apart all the same.
+    var unique = key;
+    for (var n = 2; !_opKeys.add(unique); n++) {
+      unique = '$key #$n';
+    }
+    imported[m.id] = ImportedOperation(
+      op: unique,
+      hash: openApiRequestHash(m),
+      folder: m.folder,
+    );
+  }
+
   _Converted convert() {
     final String format;
     final openapi = doc['openapi'];
@@ -238,7 +263,9 @@ class _Importer {
         // `query` is OpenAPI 3.2's method; 3.0 documents carry it as x-query.
         final method = k == 'x-query' ? 'query' : k;
         if (!_methods.contains(method) || op is! Map) return;
-        col.requests.add(_operation('$path', method, item, op, tagInfo));
+        final m = _operation('$path', method, item, op, tagInfo);
+        col.requests.add(m);
+        _track(m, openApiOperationKey(method, '$path'));
         requests++;
       });
     });
@@ -290,6 +317,7 @@ class _Importer {
       );
     }
 
+    OpenApiSource(format: format, requests: imported).writeTo(col);
     return _Converted(
       col,
       format,
@@ -321,6 +349,7 @@ class _Importer {
       for (final (method, op) in ops) {
         final m = _webhook('$name', method, item, op, several: ops.length > 1);
         col.requests.add(m);
+        _track(m, openApiOperationKey(method, '$name', webhook: true));
         requests++;
         webhooks++;
       }
