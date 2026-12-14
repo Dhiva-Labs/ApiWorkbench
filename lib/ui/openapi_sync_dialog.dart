@@ -154,18 +154,29 @@ class _SyncDialogState extends State<_SyncDialog> {
     final bundle = _bundle!;
     final state = widget.state;
     setState(() => _busy = true);
-    final result = await applyOpenApiSyncWithHistory(
-      state.collectionHistory,
-      _c,
-      plan,
-      replaceEdited: _replace,
-      source: OpenApiSource(
-        url: bundle.url == null ? '' : sourceUrlToKeep(bundle.url!),
-        fileName: bundle.fileName,
-        sha256: bundle.sha256,
-        importedAt: DateTime.now(),
-      ),
-    );
+    final OpenApiSyncResult result;
+    try {
+      result = await applyOpenApiSyncWithHistory(
+        state.collectionHistory,
+        _c,
+        plan,
+        replaceEdited: _replace,
+        source: OpenApiSource(
+          url: bundle.url == null ? '' : sourceUrlToKeep(bundle.url!),
+          fileName: bundle.fileName,
+          sha256: bundle.sha256,
+          importedAt: DateTime.now(),
+        ),
+      );
+    } on OpenApiSyncException catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _notes = [e.message, ..._notes];
+        });
+      }
+      return;
+    }
     // Open tabs without unsaved changes show the synced version.
     final touched = {
       for (final i in plan.items)

@@ -269,10 +269,20 @@ enum OpenApiSyncKind {
 /// One operation that sync would change, or that it leaves alone because
 /// it was edited.
 class OpenApiSyncItem {
-  const OpenApiSyncItem(this.kind, this.op, {this.current, this.incoming});
+  const OpenApiSyncItem(
+    this.kind,
+    this.op, {
+    this.current,
+    this.incoming,
+    this.contentChanged = true,
+  });
 
   final OpenApiSyncKind kind;
   final String op;
+
+  /// False when only the operation's tag (so the request's folder) changed:
+  /// the request itself is left as it is and only moves.
+  final bool contentChanged;
 
   /// The collection's request (null for [OpenApiSyncKind.added]).
   final RequestModel? current;
@@ -282,8 +292,10 @@ class OpenApiSyncItem {
 
   String get name => (incoming ?? current)!.name;
 
-  /// What would change in the request, field by field.
-  List<FieldChange> get changes => current != null && incoming != null
+  /// What would change in the request, field by field (nothing when it
+  /// only moves).
+  List<FieldChange> get changes =>
+      contentChanged && current != null && incoming != null
       ? diffRequests(current!, incoming!)
       : const [];
 }
@@ -387,6 +399,7 @@ OpenApiSyncPlan planOpenApiSync(
         op,
         current: mine,
         incoming: r,
+        contentChanged: contentChanged,
       ),
     );
   }
@@ -471,7 +484,8 @@ OpenApiSyncResult applyOpenApiSync(
         final imported = freshSrc.requests[incoming.id]!;
         final was = src.requests[mine.id];
         final userMoved = was != null && mine.folder != was.folder;
-        _overwrite(mine, incoming);
+        // A tag change alone moves the request and keeps the user's edits.
+        if (item.contentChanged) _overwrite(mine, incoming);
         if (!userMoved) mine.folder = incoming.folder;
         requests[mine.id] = imported;
         updated++;
@@ -521,8 +535,21 @@ OpenApiSyncResult applyOpenApiSync(
   );
 }
 
+/// A sync was not applied because the version before it could not be
+/// saved.
+class OpenApiSyncException implements Exception {
+  OpenApiSyncException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// [applyOpenApiSync] after saving a version of [c] in [history], so the
-/// sync can be undone from Version history.
+/// sync can be undone from Version history. When that version cannot be
+/// saved (a full disk), nothing changes and [OpenApiSyncException] is
+/// thrown.
 Future<OpenApiSyncResult> applyOpenApiSyncWithHistory(
   CollectionHistory history,
   CollectionModel c,
@@ -530,7 +557,13 @@ Future<OpenApiSyncResult> applyOpenApiSyncWithHistory(
   Set<String> replaceEdited = const {},
   OpenApiSource? source,
 }) async {
-  await history.snapshotNow(c);
+  final saved = await history.snapshotNow(c);
+  if (saved == null) {
+    throw OpenApiSyncException(
+      'The collection could not be saved to Version history first, so the '
+      'sync was not applied. Check that there is free disk space.',
+    );
+  }
   return applyOpenApiSync(
     c,
     plan,

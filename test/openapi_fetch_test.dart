@@ -519,7 +519,7 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: {\$ref: "$schemaRef"}
+            schema: {\$ref: '${schemaRef.replaceAll("'", "''")}'}
       responses: {}
 ''');
 
@@ -564,7 +564,7 @@ Wrapped: {\$ref: "../schemas/pet.yaml#/Pet"}
         '../../secret.yaml#/Pet': "outside the spec's folder",
         '%2e%2e/%2e%2e/secret.yaml#/Pet': "outside the spec's folder",
         '..%2F..%2Fsecret.yaml#/Pet': "outside the spec's folder",
-        r'..\\..\\secret.yaml#/Pet': 'not a valid path',
+        r'..\..\secret.yaml#/Pet': 'not a valid path',
         '${Uri.file(secret)}#/Pet': 'not a relative path',
         '$secret#/Pet': Platform.isWindows
             ? 'not a relative path'

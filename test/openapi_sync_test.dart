@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:api_workbench/models/models.dart';
+import 'package:api_workbench/services/json_store.dart';
 import 'package:api_workbench/services/openapi_import.dart';
 import 'package:api_workbench/services/openapi_sync.dart';
 import 'package:api_workbench/services/version_history.dart';
@@ -391,6 +393,33 @@ void main() {
       expect(list.assertions, hasLength(1));
     });
 
+    test('a tag change alone moves an edited request, keeping the edit', () {
+      final stores = named(c, 'listStores');
+      stores.headers.add(KV(key: 'X-Mine', value: '1'));
+      final plan = planOpenApiSync(c, importText(v2));
+      final item = plan.items.firstWhere((i) => i.name == 'listStores');
+      expect(item.kind, OpenApiSyncKind.updated);
+      expect(item.contentChanged, isFalse);
+      expect(item.changes, isEmpty, reason: 'not the user\'s own edits');
+      applyOpenApiSync(c, plan);
+      expect(stores.folder, 'stores');
+      expect(stores.headers.map((h) => h.key), ['X-Mine']);
+      // Still an edit the next time the content changes.
+      final again = planOpenApiSync(
+        c,
+        importText(
+          v2.replaceFirst(
+            '      operationId: listStores\n',
+            '      operationId: listStores\n      description: Changed.\n',
+          ),
+        ),
+      );
+      expect(
+        again.items.singleWhere((i) => i.name == 'listStores').kind,
+        OpenApiSyncKind.editedLocally,
+      );
+    });
+
     test('a request open with unsaved changes counts as edited', () {
       final id = named(c, 'createPet').id;
       final plan = planOpenApiSync(c, importText(v2), editedElsewhere: {id});
@@ -464,6 +493,32 @@ void main() {
       expect(s.requests.values.map((r) => r.op), contains('POST /orders'));
     });
 
+    test('undoing from Version history brings back the old source', () async {
+      final history = CollectionHistory();
+      final first = planOpenApiSync(c, importText(v2));
+      await applyOpenApiSyncWithHistory(history, c, first);
+      final restored = (await history.snapshots(c.id)).single.toCollection();
+      final s = OpenApiSource.of(restored)!;
+      expect(s.requests.values.map((r) => r.op), contains('GET /legacy'));
+      final again = planOpenApiSync(restored, importText(v2));
+      expect(again.summary, first.summary);
+      expect(again.items.map((i) => i.op), first.items.map((i) => i.op));
+    });
+
+    test('nothing changes when the version cannot be saved', () async {
+      final history = CollectionHistory(_FullDisk());
+      final before = jsonEncode(c.toJson());
+      await expectLater(
+        applyOpenApiSyncWithHistory(
+          history,
+          c,
+          planOpenApiSync(c, importText(v2)),
+        ),
+        throwsA(isA<OpenApiSyncException>()),
+      );
+      expect(jsonEncode(c.toJson()), before);
+    });
+
     test('a version is saved before the sync is applied', () async {
       final history = CollectionHistory();
       final before = jsonEncode(c.toJson());
@@ -485,4 +540,14 @@ void main() {
       expect(c.requests.any((r) => r.name == 'createOrder'), isTrue);
     });
   });
+}
+
+/// A store whose writes fail, like a full disk.
+class _FullDisk implements JsonStore {
+  @override
+  Future<Object?> readJson(String name) async => null;
+
+  @override
+  Future<void> writeJson(String name, Object data) async =>
+      throw const FileSystemException('No space left on device');
 }
