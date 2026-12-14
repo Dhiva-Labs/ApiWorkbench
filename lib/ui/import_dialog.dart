@@ -8,14 +8,21 @@ import 'package:provider/provider.dart';
 
 import '../models/models.dart';
 import '../services/import_any.dart';
+import '../services/openapi_fetch.dart';
+import '../services/openapi_import.dart'
+    show decodeJsonOrYaml, looksLikeOpenApi;
+import '../services/redirect_policy.dart' show isWebUrl;
 import '../state/app_state.dart';
 import '../theme.dart';
 import 'adaptive.dart';
 import 'help_tip.dart';
+import 'openapi_sync_dialog.dart'
+    show specBundleForPickedFile, specHttpClient, specLoadError;
 
 /// Import Postman collections (v1, v2.0, v2.1), environments, globals and
-/// data exports, OpenAPI 3.x and Swagger 2.0 specs (JSON or YAML), HAR
-/// captures, or an ApiWorkbench workspace, from files or pasted text.
+/// data exports, OpenAPI 3.x and Swagger 2.0 specs (JSON or YAML, from a
+/// file, with the files it refers to, or from a URL), HAR captures, or an
+/// ApiWorkbench workspace, from files or pasted text.
 /// Shows what will be added, and what could not be carried over, before
 /// anything changes.
 ///
@@ -48,8 +55,10 @@ class _ImportDialogState extends State<_ImportDialog> {
   final _errors = <String>[];
   bool _busy = false;
 
-  /// Everything added so far, kept so changing a HAR option can read it again.
-  final _inputs = <(String, String)>[];
+  /// Everything added so far, kept so changing a HAR option can read it
+  /// again. OpenAPI documents from a file or URL are kept as read (with the
+  /// files they refer to), so reading again never fetches anything.
+  final _inputs = <_Input>[];
 
   /// HAR files: leave out images, fonts, CSS and JS.
   bool _skipStatic = true;
@@ -68,17 +77,28 @@ class _ImportDialogState extends State<_ImportDialog> {
   }
 
   void _add(String label, String text) {
-    _inputs.add((label, text));
-    _read(label, text);
+    final input = _Input(label, text: text);
+    _inputs.add(input);
+    _read(input);
   }
 
-  void _read(String label, String text) {
+  void _addBundle(String label, SpecBundle bundle) {
+    final input = _Input(label, bundle: bundle);
+    _inputs.add(input);
+    _read(input);
+  }
+
+  void _read(_Input input) {
+    final label = input.label;
     try {
-      _report = importAnyFile(
-        text,
-        into: _report,
-        skipStaticAssets: _skipStatic,
-      );
+      final bundle = input.bundle;
+      _report = bundle != null
+          ? importOpenApiBundle(bundle, into: _report ?? ImportReport())
+          : importAnyFile(
+              input.text!,
+              into: _report,
+              skipStaticAssets: _skipStatic,
+            );
       _sources.add(label);
     } on FormatException catch (e) {
       _errors.add('$label: ${e.message}');
@@ -92,8 +112,57 @@ class _ImportDialogState extends State<_ImportDialog> {
     _report = null;
     _sources.clear();
     _errors.clear();
-    for (final (label, text) in _inputs) {
-      _read(label, text);
+    _inputs.forEach(_read);
+  }
+
+  /// Mentions an `openapi` or `swagger` key, so it is worth decoding to see.
+  static final _maybeSpec = RegExp(r'''["']?(openapi|swagger)["']?\s*:''');
+
+  /// A picked file: an OpenAPI document is read with the files it refers
+  /// to (from its folder) and remembered as the collection's source;
+  /// anything else is read as before.
+  Future<void> _addPicked(String name, String text, String? path) async {
+    var spec = false;
+    if (_maybeSpec.hasMatch(text)) {
+      try {
+        spec = looksLikeOpenApi(decodeJsonOrYaml(text));
+      } on FormatException {
+        spec = false; // the importer reports it below
+      }
+    }
+    if (!spec) return _add(name, text);
+    try {
+      _addBundle(
+        name,
+        await specBundleForPickedFile(text, path: path, name: name),
+      );
+    } catch (e) {
+      _errors.add('$name: ${specLoadError(e)}');
+    }
+  }
+
+  /// Asks for an address and fetches the OpenAPI document there (and the
+  /// files on the same site it refers to). Only ever on this explicit
+  /// request.
+  Future<void> _fromUrl() async {
+    final url = await showDialog<Uri>(
+      context: context,
+      builder: (_) => const _UrlPrompt(),
+    );
+    if (url == null || !mounted) return;
+    final state = context.read<AppState>();
+    setState(() => _busy = true);
+    try {
+      final bundle = await loadOpenApiFromUrl(
+        url,
+        newClient: specHttpClient(state),
+      );
+      if (!mounted) return;
+      _addBundle('$url', bundle);
+    } catch (e) {
+      _errors.add('$url: ${specLoadError(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -113,7 +182,11 @@ class _ImportDialogState extends State<_ImportDialog> {
           _errors.add('${f.name}: could not be read.');
           continue;
         }
-        _add(f.name, utf8.decode(bytes, allowMalformed: true));
+        await _addPicked(
+          f.name,
+          utf8.decode(bytes, allowMalformed: true),
+          f.path,
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -383,8 +456,9 @@ class _ImportDialogState extends State<_ImportDialog> {
               children: [
                 Expanded(
                   child: Text(
-                    'OpenAPI 3.x and Swagger 2.0 specs (JSON or YAML), HAR '
-                    'captures from browser dev tools, Postman collections '
+                    'OpenAPI 3.x and Swagger 2.0 specs (JSON or YAML, from a '
+                    'file or a URL), HAR captures from browser dev tools, '
+                    'Postman collections '
                     '(v1, v2.0, v2.1), single requests or folders, '
                     'environments, globals and full data exports, or an '
                     'ApiWorkbench workspace. Add as many as you like, then '
@@ -399,7 +473,8 @@ class _ImportDialogState extends State<_ImportDialog> {
                 const HelpTip(
                   'Postman: open the … menu on a collection or environment '
                   'and choose Export. OpenAPI and Swagger: use the .json or '
-                  '.yaml file of your API. HAR: in the browser dev tools '
+                  '.yaml file of your API (files it refers to in its folder '
+                  'are read too), or its URL. HAR: in the browser dev tools '
                   'Network tab, right-click and choose "Save all as HAR". '
                   'Nothing changes here until you press Import.',
                   title: 'Getting files to import',
@@ -410,6 +485,23 @@ class _ImportDialogState extends State<_ImportDialog> {
             ),
             const SizedBox(height: 14),
             _dropZone(),
+            const SizedBox(height: 8),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: HelpHover(
+                'Fetch an OpenAPI or Swagger document from its address, '
+                'with your proxy and CA certificate settings. Files it '
+                'refers to on the same site are fetched too. "Sync from '
+                'spec" on the collection can fetch it again later.',
+                title: 'Import from a URL',
+                example: 'https://petstore3.swagger.io/api/v3/openapi.json',
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : _fromUrl,
+                  icon: const Icon(Icons.link, size: 18),
+                  label: const Text('OpenAPI from a URL…'),
+                ),
+              ),
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: _paste,
@@ -685,3 +777,85 @@ class _ImportDialogState extends State<_ImportDialog> {
 }
 
 String _noun(int n, String word) => n == 1 ? word : '${word}s';
+
+/// One thing added to the import: text, or an OpenAPI document read from a
+/// file or URL with the files it refers to.
+class _Input {
+  _Input(this.label, {this.text, this.bundle});
+
+  final String label;
+  final String? text;
+  final SpecBundle? bundle;
+}
+
+/// Asks for the address of an OpenAPI document.
+class _UrlPrompt extends StatefulWidget {
+  const _UrlPrompt();
+
+  @override
+  State<_UrlPrompt> createState() => _UrlPromptState();
+}
+
+class _UrlPromptState extends State<_UrlPrompt> {
+  final _url = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final uri = Uri.tryParse(_url.text.trim());
+    if (uri == null || !isWebUrl(uri)) {
+      setState(() => _error = 'Enter an http:// or https:// address.');
+      return;
+    }
+    if (uri.userInfo.isNotEmpty) {
+      setState(
+        () => _error = 'Leave the user name and password out of the address.',
+      );
+      return;
+    }
+    Navigator.pop(context, uri);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('OpenAPI from a URL'),
+    content: SizedBox(
+      width: 460,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _url,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              labelText: 'Document URL',
+              hintText: 'https://api.example.com/openapi.yaml',
+              errorText: _error,
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Fetched once, now. Files it refers to on the same site are '
+            'fetched too; up to 20 MB, 30 seconds.',
+            style: TextStyle(fontSize: 12, color: Palette.textDim),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('Fetch')),
+    ],
+  );
+}

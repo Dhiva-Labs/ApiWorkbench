@@ -688,6 +688,18 @@ Wrapped: {\$ref: "../schemas/pet.yaml#/Pet"}
       expect(importOpenApiBundle(bundle).requests, 1);
     });
 
+    test('text without a file reads no other files', () async {
+      final text = File(root('schemas/pet.yaml#/Pet')).readAsStringSync();
+      write('spec/schemas/pet.yaml', petSchema);
+      final bundle = await openApiBundleFromText(text, fileName: 'api.yaml');
+      expect(bundle.files, 0);
+      expect(bundle.fileName, 'api.yaml');
+      expect(
+        bundle.notes.single,
+        contains('(the folder of the file could not be read)'),
+      );
+    });
+
     test('a missing document is an error', () async {
       await expectLater(
         loadOpenApiFromFile(p.join(tmp.path, 'nope.yaml')),

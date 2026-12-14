@@ -506,6 +506,27 @@ Future<SpecBundle> loadOpenApiFromFile(
   );
 }
 
+/// [text] (a document whose file has no usable path, as some pickers hand
+/// over) as a bundle; its references to other files are listed as not
+/// followed.
+Future<SpecBundle> openApiBundleFromText(
+  String text, {
+  String fileName = '',
+}) async {
+  final root = SpecText(
+    text,
+    Uri.file(p.join(p.current, fileName.isEmpty ? 'openapi' : fileName)),
+    utf8.encode(text).length,
+  );
+  final b = await _Bundler(_FileReader(null), const SpecLimits()).run(root);
+  return SpecBundle._(
+    document: b.document,
+    texts: b.texts,
+    notes: b.notes,
+    fileName: p.basename(fileName),
+  );
+}
+
 Future<SpecText> _readFile(String path, int cap) async {
   final f = File(path);
   try {
