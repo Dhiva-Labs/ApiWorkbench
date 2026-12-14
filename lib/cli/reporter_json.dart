@@ -83,6 +83,8 @@ Map<String, Object?> _step(StepResult s) => {
 
 Map<String, Object?> _check(CheckOutcome c) => {
   'name': c.name,
-  'passed': c.pass,
+  'passed': c.pass && !c.skipped,
+  if (c.skipped) 'skipped': true,
   if (c.message.isNotEmpty) 'message': c.message,
+  if (c.details.isNotEmpty) 'details': c.details,
 };

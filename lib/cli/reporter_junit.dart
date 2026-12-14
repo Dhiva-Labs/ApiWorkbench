@@ -95,19 +95,23 @@ List<_Case> _cases(RunReport r, StepResult s) {
   }
   for (final a in s.assertions) {
     out.add(
-      a.pass
+      a.skipped
+          ? _Case(a.name, _Kind.skipped, text: a.message)
+          : a.pass
           ? _Case(a.name, _Kind.pass)
           : _Case(
               a.name,
               _Kind.failure,
               type: 'AssertionError',
-              text: a.message.isEmpty ? a.name : a.message,
+              text: a.message.isEmpty ? a.name : a.fullMessage,
             ),
     );
   }
   for (final t in s.tests) {
     out.add(
-      t.pass
+      t.skipped
+          ? _Case(t.name, _Kind.skipped, text: t.message)
+          : t.pass
           ? _Case(t.name, _Kind.pass)
           : _Case(
               t.name,
@@ -117,7 +121,9 @@ List<_Case> _cases(RunReport r, StepResult s) {
             ),
     );
   }
-  if (s.assertions.isEmpty && s.tests.isEmpty && s.error == null) {
+  if (s.assertions.every((a) => a.skipped) &&
+      s.tests.isEmpty &&
+      s.error == null) {
     final ok = s.status < 400;
     out.add(
       ok

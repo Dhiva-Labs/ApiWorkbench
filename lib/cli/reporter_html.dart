@@ -116,9 +116,16 @@ String renderHtml(RunReport r) {
     if (checks.isNotEmpty) {
       b.writeln('<ul class="checks">');
       for (final c in checks) {
+        final (cls, word) = c.skipped
+            ? ('skip', 'skipped')
+            : c.pass
+            ? ('ok', 'pass')
+            : ('bad', 'FAIL');
         b.writeln(
-          '<li class="${c.pass ? 'ok' : 'bad'}">${c.pass ? 'pass' : 'FAIL'} '
-          '${e(c.name)}${c.message.isEmpty ? '' : ' - ${e(c.message)}'}</li>',
+          '<li class="$cls">$word '
+          '${e(c.name)}${c.message.isEmpty ? '' : ' - ${e(c.message)}'}'
+          '${c.details.isEmpty ? '' : '<br>${c.details.map(e).join('<br>')}'}'
+          '</li>',
         );
       }
       b.writeln('</ul>');
@@ -190,6 +197,7 @@ h2{margin:28px 0 10px;font-size:1.15rem}
 .url{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem;overflow-wrap:anywhere}
 .checks{list-style:none;margin:8px 0;padding:0;font-size:.9rem}
 .checks li{margin:2px 0;overflow-wrap:anywhere}
+.checks li.skip{color:var(--dim)}
 .log{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem;color:var(--dim);margin:2px 0}
 pre{margin:6px 0;padding:10px;border:1px solid var(--line);border-radius:6px;overflow:auto;max-height:420px;font-size:.8rem}
 details details{margin-top:8px}

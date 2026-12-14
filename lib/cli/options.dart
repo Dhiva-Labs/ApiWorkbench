@@ -32,6 +32,8 @@ class RunOptions {
     this.insecure = false,
     this.workingDir,
     this.insecureFileRead = false,
+    this.openapi,
+    this.contract = false,
     this.reporters = const ['cli'],
     this.exports = const {},
     this.color = true,
@@ -65,6 +67,13 @@ class RunOptions {
 
   /// Let request bodies read files outside [workingDir].
   final bool insecureFileRead;
+
+  /// OpenAPI file that "Matches the OpenAPI spec" checks use, read like a
+  /// body file (inside [workingDir]).
+  final String? openapi;
+
+  /// Check every response against the spec.
+  final bool contract;
   final List<String> reporters;
 
   /// Reporter name → file path, for the reporters given one.
@@ -223,6 +232,22 @@ ArgParser _runParser() => ArgParser(usageLineLength: 88)
         'Also let requests read files outside the working directory. Off by '
         'default: a collection can only upload files from inside it.',
   )
+  ..addSeparator('OpenAPI contract:')
+  ..addOption(
+    'openapi',
+    valueHelp: 'file',
+    help:
+        'OpenAPI 3 or Swagger 2 file (JSON or YAML) that "Matches the OpenAPI '
+        'spec" tests check responses against. Read from the working '
+        'directory, like body files. Default: <file> itself when it is one.',
+  )
+  ..addFlag(
+    'contract',
+    negatable: false,
+    help:
+        'Check every response against the spec (status, content type, '
+        'headers and body), as if each request had that test.',
+  )
   ..addSeparator('Output:')
   ..addMultiOption(
     'reporters',
@@ -370,6 +395,11 @@ Scripts:
   app asks before it first runs scripts from an imported collection; here
   you choose the file yourself.)
 
+OpenAPI contract:
+  "Matches the OpenAPI spec" tests, and every response with --contract, are
+  checked against --openapi (or the file you run, when it is an OpenAPI
+  document). Without a spec they are reported as skipped, not passed.
+
 Summary:
   -r summary writes a Markdown job summary (totals, failed checks, duration).
   With no --reporter-summary-export it is appended to the file named by the
@@ -502,6 +532,8 @@ Command parseCommandLine(List<String> args) {
       insecure: cmd['insecure'] == true,
       workingDir: _workingDir(cmd['working-dir'] as String?),
       insecureFileRead: cmd['insecure-file-read'] == true,
+      openapi: _openapi(cmd['openapi'] as String?),
+      contract: cmd['contract'] == true,
       reporters: reporters,
       exports: exports,
       color: cmd['color'] == true,
@@ -562,6 +594,12 @@ List<String>? _languages(String? raw) {
     }
   }
   return ids;
+}
+
+String? _openapi(String? path) {
+  if (path == null) return null;
+  if (path.trim().isEmpty) throw UsageError('--openapi needs a file.');
+  return path;
 }
 
 String? _workingDir(String? path) {

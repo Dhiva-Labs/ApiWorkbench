@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import '../models/models.dart';
+import '../services/assertions.dart' show checkName;
 import '../services/auth/auth.dart' show resolveAuth;
 import '../services/console_events.dart';
+import '../services/contract_check.dart';
 import '../services/executor.dart';
 import '../services/http_service.dart';
 import '../services/redact.dart';
@@ -36,11 +38,22 @@ class RunSettings {
 /// Runs a collection like the app's collection runner (the same executor,
 /// variable scopes, data rows and `setNextRequest`), without Flutter.
 class CliRunner {
-  CliRunner(this.http, {this.engine, this.secrets = const {}})
-    : _redactor = Redactor(secrets: secrets);
+  CliRunner(
+    this.http, {
+    this.engine,
+    this.secrets = const {},
+    this.contract,
+    this.checkContract = false,
+  }) : _redactor = Redactor(secrets: secrets);
 
   final HttpService http;
   final ScriptEngine? engine;
+
+  /// The spec of `--openapi` (or why there is none) for "Matches the
+  /// OpenAPI spec" checks; with [checkContract] (`--contract`) every
+  /// request gets that check.
+  final ContractSpec? contract;
+  final bool checkContract;
 
   /// Values of secret variables, masked in everything the run reports.
   final Set<String> secrets;
@@ -109,6 +122,8 @@ class CliRunner {
               iteration: iteration - 1,
               iterationCount: iterations,
               record: false,
+              contract: contract,
+              checkContract: checkContract,
             ),
           );
         } finally {
@@ -191,11 +206,17 @@ class CliRunner {
       error: error == null ? null : m(error),
       assertions: [
         for (final a in exec.assertions)
-          CheckOutcome(_assertionName(a.assertion), a.pass, m(a.message)),
+          CheckOutcome(
+            m(checkName(a.assertion)),
+            a.pass,
+            m(a.message),
+            skipped: a.skipped,
+            details: [for (final d in a.detailLines) m(d)],
+          ),
       ],
       tests: [
         for (final t in exec.scriptTests)
-          CheckOutcome(m(t.name), t.pass, m(t.error ?? '')),
+          CheckOutcome(m(t.name), t.pass, m(t.error ?? ''), skipped: t.skipped),
       ],
       scriptError: exec.scriptError == null ? null : m(exec.scriptError!),
       skipped: exec.skipped,
@@ -204,13 +225,6 @@ class CliRunner {
           ConsoleLine(l.level, m(l.message), at: l.at, source: l.source),
       ],
     );
-  }
-
-  static String _assertionName(AssertionModel a) {
-    final base = a.kind.hasTarget
-        ? '${a.kind.label} ${a.target}'
-        : a.kind.label;
-    return a.expected.isEmpty ? base : '$base ${a.expected}';
   }
 
   /// Index of the request after [current]: the one named (or with the id)

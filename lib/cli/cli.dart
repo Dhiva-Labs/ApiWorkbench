@@ -7,6 +7,7 @@ import '../services/request_builder.dart' show FileReadPolicy;
 import '../services/scripting/engine_factory.dart';
 import '../services/scripting/script_engine.dart';
 import 'commands/docs.dart';
+import 'contract.dart';
 import 'errors.dart';
 import 'loader.dart';
 import 'options.dart';
@@ -112,6 +113,12 @@ Future<int> _run(
     warnings.add(w);
     err.writeln(w);
   }
+  final contract = await loadRunContract(
+    o,
+    input,
+    warnings: warnings,
+    err: err,
+  );
 
   // The same transport as the app, with its defaults; TLS and timeouts
   // follow the options. Cookies live for this run only.
@@ -141,8 +148,14 @@ Future<int> _run(
 
   final RunReport report;
   try {
-    report = await CliRunner(http, engine: engine, secrets: _secrets(input))
-        .run(
+    report =
+        await CliRunner(
+          http,
+          engine: engine,
+          secrets: _secrets(input),
+          contract: contract,
+          checkContract: o.contract,
+        ).run(
           input,
           RunSettings(
             iterationCount: o.iterationCount,

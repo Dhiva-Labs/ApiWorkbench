@@ -28,6 +28,7 @@ class Glyphs {
   String get request => unicode ? '→' : '>';
   String get folder => unicode ? '❏' : '#';
   String get log => unicode ? '»' : '>>';
+  String get skip => unicode ? '○' : '-';
 }
 
 /// Newman-style progress while the run goes (one block per request), then
@@ -138,11 +139,17 @@ class CliReporter {
   }
 
   void _check(String p, CheckOutcome c) {
-    if (c.pass) {
+    if (c.skipped) {
+      final why = c.message.isEmpty ? '' : ': ${c.message}';
+      _line('$p${a.dim('${g.skip} ${c.name} (skipped$why)')}');
+    } else if (c.pass) {
       _line('$p${a.green(g.ok)} ${c.name}');
     } else {
       final why = c.message.isEmpty ? '' : ' - ${c.message}';
       _line('$p${a.red('${g.fail} ${c.name}$why')}');
+      for (final d in c.details) {
+        _line('$p    ${a.red(d)}');
+      }
     }
   }
 
@@ -155,6 +162,14 @@ class CliReporter {
       ['tests', r.testsTotal, r.testsFailed],
       ['assertions', r.assertionsTotal, r.assertionsFailed],
     ]);
+    if (r.assertionsSkipped > 0) {
+      _line(
+        a.dim(
+          '${r.assertionsSkipped} assertion${r.assertionsSkipped == 1 ? '' : 's'} '
+          'skipped (neither passed nor failed)',
+        ),
+      );
+    }
     _line();
     _line('total run duration: ${formatMs(r.durationMs)}');
     _line('total data received: ${formatBytes(r.receivedBytes)}');
@@ -188,7 +203,9 @@ class CliReporter {
           '${(i + 1).toString().padLeft(3)}. ${a.red(f.type)}  ${f.message}',
         );
         _line('     ${a.dim('in $where')}');
-        if (f.detail.isNotEmpty) _line('     ${f.detail}');
+        for (final d in f.detail.split('\n')) {
+          if (d.isNotEmpty) _line('     $d');
+        }
       }
     }
     for (final w in wrote) {
