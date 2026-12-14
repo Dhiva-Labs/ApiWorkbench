@@ -227,6 +227,22 @@ void main() {
       expect(s.requests.keys, ['a']);
     });
 
+    test('credentials in the query are not kept', () {
+      expect(
+        sourceUrlToKeep(
+          Uri.parse(
+            'https://git.test/api/raw?ref=main&private_token=glpat-1&'
+            'api_key=k&X-Amz-Signature=abc&file=openapi.yaml',
+          ),
+        ),
+        'https://git.test/api/raw?ref=main&file=openapi.yaml',
+      );
+      expect(
+        sourceUrlToKeep(Uri.parse('http://h.test:8080/a.yaml?token=x')),
+        'http://h.test:8080/a.yaml',
+      );
+    });
+
     test('a file keeps its name only, never its folder', () {
       final c = importText(v1);
       stampOpenApiSource(c, fileName: '/home/someone/specs/shop.yaml');

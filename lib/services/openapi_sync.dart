@@ -11,6 +11,7 @@ import 'package:crypto/crypto.dart';
 
 import '../models/models.dart';
 import 'collection_diff.dart';
+import 'redirect_policy.dart' show isCredentialHeaderName;
 import 'version_history.dart';
 
 /// Where requests go whose operation is no longer in the document. Sync
@@ -121,14 +122,37 @@ class OpenApiSource {
   }
 }
 
-/// A [url] fit to keep: http(s), with no user name or password in it.
-String sourceUrlToKeep(Uri url) => Uri(
-  scheme: url.scheme.toLowerCase(),
-  host: url.host,
-  port: url.hasPort ? url.port : null,
-  path: url.path,
-  query: url.hasQuery ? url.query : null,
-).toString();
+/// [url] fit to keep with a collection (which may be exported and shared):
+/// no user name or password, and no query parameter whose name says it is
+/// a credential (`token`, `api_key`, `X-Amz-Signature`, ... by the rules
+/// of [isCredentialHeaderName]). A sync asks for them again.
+String sourceUrlToKeep(Uri url) {
+  String? query;
+  if (url.hasQuery) {
+    final kept = [
+      for (final part in url.query.split('&'))
+        if (part.isNotEmpty && !isCredentialHeaderName(_queryName(part))) part,
+    ];
+    query = kept.isEmpty ? null : kept.join('&');
+  }
+  return Uri(
+    scheme: url.scheme.toLowerCase(),
+    host: url.host,
+    port: url.hasPort ? url.port : null,
+    path: url.path,
+    query: query,
+  ).toString();
+}
+
+String _queryName(String part) {
+  final eq = part.indexOf('=');
+  final raw = eq < 0 ? part : part.substring(0, eq);
+  try {
+    return Uri.decodeQueryComponent(raw);
+  } on ArgumentError {
+    return raw;
+  }
+}
 
 /// Records where [c] (a collection an OpenAPI import just made) came from.
 /// The importer already listed its requests; this adds the address or file
