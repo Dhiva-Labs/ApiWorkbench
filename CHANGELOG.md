@@ -8,6 +8,92 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Releases before 1.3.1 are described on the
 [releases page](https://github.com/Dhiva-Labs/ApiWorkbench/releases).
 
+## [1.6.0] - 2026-12-15
+
+The automation release: WebSocket, Server-Sent Events and gRPC requests can be
+tested and run in CI, the command-line runner ships on its own (archives,
+container image and a GitHub Action), OpenAPI goes both ways in depth, and
+collections become a searchable docs site.
+
+### Added
+
+- **Streaming flows.** WebSocket, Server-Sent Events and gRPC requests have a
+  Flow tab with steps: send, expect, wait, close and (gRPC) expect status.
+  Expect steps check received messages by text, exact or JSON equality,
+  regular expression, JSON field or SSE event name, within a timeout, and can
+  capture values into variables for later steps. Run flow shows which steps
+  passed, with the full transcript.
+- The collection runner and `apiworkbench-cli run` now run WebSocket, SSE and
+  gRPC requests instead of leaving them out; Socket.IO and MQTT requests are
+  reported as skipped with the reason. CLI reports show every flow step, with
+  one JUnit test case per step and a masked, shortened transcript.
+- Test scripts of streaming requests get `pm.messages`, and these requests get
+  a Scripts tab. Only the request's own scripts run for them; collection and
+  folder scripts stay with HTTP requests.
+- **Standalone command-line runner.** Every release now carries
+  `apiworkbench-cli` archives for Linux and Windows on x64 and arm64, with
+  sha256 files and `SHA256SUMS`.
+- Container image `ghcr.io/dhiva-labs/apiworkbench-cli` (amd64 and arm64),
+  tagged with the version, `major.minor` and `latest`.
+- GitHub Action `Dhiva-Labs/apiworkbench-action`: installs the CLI with a
+  checksum check, runs a collection and writes a job summary.
+- Ready-to-copy CI setups for GitHub Actions, GitLab CI, Jenkins, Azure
+  Pipelines and CircleCI in `docs/ci/`.
+- **OpenAPI.** Export collections as OpenAPI 3.1 as well as 3.0 (JSON or
+  YAML). Import specs from a URL and specs split across several files, with
+  strict limits on what can be read. Webhooks import as requests to your own
+  receiver (`{{webhookUrl}}`).
+- "Sync from spec" previews and applies changes from an updated OpenAPI
+  document, keeping your edits and never deleting requests.
+- **Docs site.** Generate a multi-page static docs site (folder or .zip) with a
+  folder-tree sidebar, search and light/dark and print styles; it works from
+  disk or any static host. The single-page HTML docs gain search.
+- Code samples in docs: cURL, Python, JavaScript, Go, Java and C# by default,
+  or any of the 19 languages, with variables kept as placeholders and
+  credentials masked. Docs can be generated straight from an OpenAPI file.
+- `apiworkbench-cli docs` writes a documentation site, zip, HTML page or
+  Markdown file from a workspace export, a Postman collection or an
+  OpenAPI/Swagger file, with selectable code-sample languages and secrets
+  masked.
+- `apiworkbench-cli run` accepts an OpenAPI or Swagger file directly and runs
+  the spec's example requests; tags work with `--folder`.
+- A `summary` reporter (`-r summary`, `--reporter-summary-export`) writes a
+  Markdown job summary and appends to `GITHUB_STEP_SUMMARY` in GitHub Actions.
+  `--help` lists the commands, and each command has its own help.
+- **More test checks** in the Tests tab: body matches pattern, JSON field
+  exists / does not exist / type is, array length equals / at least / at
+  most, header exists / matches pattern, and matches JSON schema. Streaming
+  flow steps can also expect a message that matches a JSON schema.
+- **Matches the OpenAPI spec** checks status, content type, headers and body
+  against the spec a collection was imported or synced from, or a spec file
+  you choose. The collection runner can check every response, and without a
+  spec the check is reported as skipped, never as passed.
+- CLI: `--openapi <file>` and `--contract`. Reports show skipped checks and
+  the first problems a schema or spec check found.
+- **Script libraries**: shared code kept in a collection and loaded with
+  `pm.require('name')`. Libraries are kept in workspace exports and version
+  history, and run only when the collection's scripts are allowed.
+
+### Changed
+
+- WebSocket, SSE, Socket.IO, MQTT and gRPC requests are documented as what
+  they are, with their flow steps, and docs list each request's tests.
+- The Microsoft Store and Google Play listings describe scripts, OpenAPI,
+  streaming protocols and the command-line runner.
+- OpenAPI 3.0 export merges all array items and examples into its schemas.
+
+### Fixed
+
+- Editing a gRPC request no longer drops other settings saved with it.
+
+### Upgrading
+
+- Collections saved by 1.6.0 that use the new test checks show those checks
+  as "Status equals" in 1.5.x and earlier, which don't know them. Flows and
+  script libraries are ignored by earlier versions.
+- WebSocket, SSE and gRPC requests now run in the collection runner and the
+  CLI, so a run that used to skip them can now fail on them.
+
 ## [1.5.0] - 2026-11-20
 
 The security release: credentials stay with the server they were meant for,
