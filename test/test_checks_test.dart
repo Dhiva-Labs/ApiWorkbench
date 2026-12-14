@@ -6,6 +6,9 @@ import 'package:api_workbench/services/collection_docs.dart';
 import 'package:api_workbench/services/executor.dart';
 import 'package:api_workbench/services/postman_export.dart';
 import 'package:api_workbench/services/runner.dart';
+import 'package:api_workbench/services/scripting/engine_factory.dart';
+import 'package:api_workbench/services/scripting/script_engine.dart';
+import 'package:api_workbench/services/var_scopes.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 ResponseData _resp({
@@ -616,6 +619,107 @@ void main() {
         contains('1 script library was left out (auth)'),
       );
       expect(out.json, isNot(contains('module.exports')));
+    });
+  });
+
+  group('Postman export runs', () {
+    late ScriptEngine engine;
+    setUpAll(() => engine = createScriptEngine()!);
+    tearDownAll(() => engine.dispose());
+
+    /// The exported test script of [a], run on [res] by the real engine.
+    Future<ScriptOutcome> exported(List<AssertionModel> a, ResponseData res) {
+      final doc =
+          jsonDecode(
+                buildPostmanCollection(
+                  CollectionModel(
+                    name: 'E',
+                    requests: [RequestModel(name: 'R', assertions: a)],
+                  ),
+                ).json,
+              )
+              as Map;
+      final item = (doc['item'] as List).single as Map;
+      final script = ((item['event'] as List).single as Map)['script'] as Map;
+      return engine.run(
+        [ScriptSource((script['exec'] as List).join('\n'), 'Request R')],
+        ScriptContext(
+          phase: ScriptPhase.test,
+          request: RequestModel(name: 'R', url: 'https://api.test/r'),
+          response: res,
+          scopes: VarScopes(),
+          info: const ScriptInfo(requestName: 'R', requestId: 'r'),
+          timeoutMs: 5000,
+        ),
+      );
+    }
+
+    final checks = [
+      AssertionModel(kind: AssertKind.bodyMatches, expected: '/"NAME"/i'),
+      AssertionModel(kind: AssertKind.jsonExists, target: 'data.items[0].id'),
+      AssertionModel(kind: AssertKind.jsonNotExists, target: 'data.secret'),
+      AssertionModel(
+        kind: AssertKind.jsonType,
+        target: 'data.items[1].score',
+        expected: 'integer',
+      ),
+      AssertionModel(
+        kind: AssertKind.arrayLengthAtLeast,
+        target: 'data.items',
+        expected: '2',
+      ),
+      AssertionModel(
+        kind: AssertKind.arrayLengthEquals,
+        target: 'data.items',
+        expected: '2',
+      ),
+      AssertionModel(kind: AssertKind.headerExists, target: 'ETag'),
+      AssertionModel(
+        kind: AssertKind.headerMatches,
+        target: 'Cache-Control',
+        expected: r'^max-age=\d+$',
+      ),
+      AssertionModel(
+        kind: AssertKind.jsonSchema,
+        target: 'data',
+        expected: '{"type": "object", "required": ["items", "total"]}',
+      ),
+    ];
+
+    test('pass in the sandbox where the app\'s checks pass', () async {
+      final res = _resp(
+        body: _users,
+        headers: {
+          'content-type': ['application/json'],
+          'etag': ['"v1"'],
+          'cache-control': ['max-age=60'],
+        },
+      );
+      final app = evaluateAssertions(RequestModel(assertions: checks), res);
+      expect(app.every((a) => a.pass), isTrue);
+      final out = await exported(checks, res);
+      expect(out.error, isNull);
+      expect(out.tests, hasLength(checks.length));
+      for (final t in out.tests) {
+        expect(t.pass, isTrue, reason: '${t.name}: ${t.error}');
+      }
+    });
+
+    test('fail in the sandbox where the app\'s checks fail', () async {
+      final res = _resp(
+        body: '{"data": {"items": [], "secret": 1}}',
+        headers: {
+          'content-type': ['application/json'],
+          'cache-control': ['no-store'],
+        },
+      );
+      final app = evaluateAssertions(RequestModel(assertions: checks), res);
+      expect(app.every((a) => !a.pass), isTrue);
+      final out = await exported(checks, res);
+      expect(out.tests, hasLength(checks.length));
+      for (final t in out.tests) {
+        expect(t.pass, isFalse, reason: t.name);
+      }
     });
   });
 }

@@ -55,12 +55,13 @@ Future<ContractSpec?> loadRunContract(
   }
   if (!needed) return null;
   if (input.fromOpenApi) return _load(o.file, o.file, warn);
-  if (o.contract) {
-    warn(
-      '--contract needs a spec: pass --openapi <file>. The contract checks '
-      'are skipped.',
-    );
-  }
+  warn(
+    o.contract
+        ? '--contract needs a spec: pass --openapi <file>. The contract '
+              'checks are skipped.'
+        : 'some requests have a "Matches the OpenAPI spec" test, but there '
+              'is no spec: pass --openapi <file>. Those checks are skipped.',
+  );
   return const ContractSpec.missing(
     'No OpenAPI spec: run $cliName with --openapi <file>.',
   );

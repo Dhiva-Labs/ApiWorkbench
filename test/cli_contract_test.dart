@@ -77,7 +77,8 @@ void main() {
       out: out,
       err: err,
       engineFactory: () => null,
-      env: const {},
+      // Unicode glyphs on every platform (Windows Terminal sets this).
+      env: const {'WT_SESSION': 'test'},
       isTerminal: false,
     );
     return (code: code, out: '$out', err: '$err');
@@ -225,7 +226,12 @@ void main() {
     expect((runs[1] as Map)['passed'], isFalse);
     final a = ((runs[0] as Map)['assertions'] as List).single as Map;
     expect(a['skipped'], isTrue);
-    expect(a['passed'], isFalse);
+    expect(a['passed'], isTrue, reason: 'a skipped check never fails');
+    // Skipped checks are counted apart from the ones that ran.
+    final counts = (jsonReport(json)['summary'] as Map)['assertions'] as Map;
+    expect(counts['total'], 0);
+    expect(counts['failed'], 0);
+    expect(counts['skipped'], 2);
   });
 
   test('--openapi is read from the working directory only', () async {

@@ -308,7 +308,10 @@ class RunReport {
   /// Whether any request of the run was a flow.
   bool get hasFlows => steps.any((s) => s.flow != null);
 
-  int get assertionsTotal => steps.fold(0, (n, s) => n + s.assertions.length);
+  /// Assertions that ran: skipped ones (a contract check without a spec)
+  /// are counted apart, in [assertionsSkipped].
+  int get assertionsTotal =>
+      steps.fold(0, (n, s) => n + s.assertions.where((a) => !a.skipped).length);
   int get assertionsFailed =>
       steps.fold(0, (n, s) => n + s.assertions.where((a) => !a.pass).length);
 

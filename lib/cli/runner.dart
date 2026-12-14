@@ -217,7 +217,7 @@ class CliRunner {
       ],
       tests: [
         for (final t in exec.scriptTests)
-          CheckOutcome(m(t.name), t.pass, m(t.error ?? ''), skipped: t.skipped),
+          CheckOutcome(m(t.name), t.pass, m(t.error ?? '')),
       ],
       scriptError: exec.scriptError == null ? null : m(exec.scriptError!),
       skipped: exec.skipped,

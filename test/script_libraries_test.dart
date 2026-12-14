@@ -337,7 +337,8 @@ try { pm.require('boom'); } catch (e) { console.log('again: ' + e.message); }
       out: out,
       err: err,
       engineFactory: createScriptEngine,
-      env: const {},
+      // Unicode glyphs on every platform (Windows Terminal sets this).
+      env: const {'WT_SESSION': 'test'},
       isTerminal: false,
     );
     expect(code, 0, reason: '$out\n$err');
