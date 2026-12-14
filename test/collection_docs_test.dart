@@ -117,7 +117,8 @@ void main() {
       expect(html, contains('<style>'));
       expect(html, contains('prefers-color-scheme:dark'));
       expect(html, isNot(contains('<link')));
-      expect(html, isNot(contains('<script')));
+      // Only inline script: nothing is loaded from anywhere.
+      expect(html, isNot(contains('<script src')));
       expect(html, isNot(contains(' src="')));
       expect(html, isNot(contains('href="http')));
       expect(html, contains('<title>Shop API'));
