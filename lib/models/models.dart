@@ -1153,6 +1153,7 @@ class CollectionModel {
     this.testScript = '',
     Map<String, FolderMeta>? folders,
     this.untrusted = false,
+    this.openApiSource,
   }) : id = id ?? newId(),
        requests = requests ?? [],
        variables = variables ?? [],
@@ -1185,6 +1186,14 @@ class CollectionModel {
   /// existed have no such key and stay trusted.
   bool untrusted;
 
+  /// Where the collection was imported from when it came from an OpenAPI or
+  /// Swagger document, kept as plain JSON so "Sync from spec" can re-import
+  /// it: the URL or file name, a hash of what was read, when, and a hash of
+  /// each request as imported (`OpenApiSource` in
+  /// `services/openapi_sync.dart` reads and writes it). Null for everything
+  /// else, and for collections saved before it existed.
+  Map<String, dynamic>? openApiSource;
+
   Map<String, String> get variableMap => kvMap(variables);
 
   /// Folder paths from the root down to [folder]: 'a/b' → ['a', 'a/b'].
@@ -1210,6 +1219,7 @@ class CollectionModel {
           if (!e.value.isEmpty) e.key: e.value.toJson(),
       },
     if (untrusted) 'untrusted': true,
+    'openApiSource': ?openApiSource,
   };
 
   factory CollectionModel.fromJson(Map<String, dynamic> j) => CollectionModel(
@@ -1229,6 +1239,9 @@ class CollectionModel {
       (k, v) => MapEntry(k, FolderMeta.fromJson(v as Map<String, dynamic>)),
     ),
     untrusted: j['untrusted'] == true,
+    openApiSource: j['openApiSource'] is Map<String, dynamic>
+        ? Map.of(j['openApiSource'] as Map<String, dynamic>)
+        : null,
   );
 }
 

@@ -16,7 +16,7 @@ import 'help_tip.dart';
 
 /// Export choices: the whole ApiWorkbench workspace, one collection or
 /// environment as Postman files, the globals, or one collection as OpenAPI
-/// 3.0 (issue #29). [collection] preselects that collection.
+/// 3.0 or 3.1 (issues #29, #84). [collection] preselects that collection.
 ///
 /// After saving, the dialog shows what was written and what had to be left
 /// out.
@@ -84,6 +84,7 @@ class _ExportDialogState extends State<_ExportDialog> {
   /// and tokens in auth settings.
   bool _includeCurrent = false;
   bool _yaml = false;
+  OpenApiVersion _version = OpenApiVersion.v30;
   bool _busy = false;
   String? _error;
   _Saved? _saved;
@@ -236,14 +237,14 @@ class _ExportDialogState extends State<_ExportDialog> {
         );
       case _Kind.openApi:
         final c = _collection(state)!;
-        final text = buildOpenApiDocument(c, yaml: _yaml);
+        final text = buildOpenApiDocument(c, yaml: _yaml, version: _version);
         final ext = _yaml ? 'yaml' : 'json';
         return _Output(
           title: 'Export OpenAPI',
           fileName: '${_fileSafe(c.name)}.openapi.$ext',
           extension: ext,
           text: text,
-          what: '"${c.name}" as OpenAPI 3.0 (${_yaml ? 'YAML' : 'JSON'})',
+          what: '"${c.name}" as ${_version.label} (${_yaml ? 'YAML' : 'JSON'})',
         );
     }
   }
@@ -391,10 +392,10 @@ class _ExportDialogState extends State<_ExportDialog> {
           state,
           _Kind.openApi,
           Icons.description_outlined,
-          'OpenAPI 3.0',
-          'One collection as an API description',
-          'Paths, parameters, request bodies and examples as an OpenAPI '
-              'document, as JSON or YAML.',
+          'OpenAPI',
+          'One collection as an API description, 3.0 or 3.1',
+          'Paths, parameters, request bodies, examples and webhooks as an '
+              'OpenAPI document, as JSON or YAML.',
           example: 'Shop API.openapi.yaml',
         ),
         if (_kind == _Kind.postmanCollection || _kind == _Kind.openApi)
@@ -424,6 +425,41 @@ class _ExportDialogState extends State<_ExportDialog> {
                   ],
                   selected: {_yaml},
                   onSelectionChanged: (v) => setState(() => _yaml = v.first),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const LabelWithHelp(
+                'Version',
+                '3.0 is read by the most tools. 3.1 uses JSON Schema '
+                    '2020-12 (a "null" type instead of nullable, examples '
+                    'as lists) and has a webhooks section for requests '
+                    'sent to {{webhookUrl}}.',
+                example: 'openapi: 3.1.0',
+              ),
+              HelpHover(
+                'Choose the OpenAPI version the document is written in.',
+                title: 'OpenAPI version',
+                child: SegmentedButton<OpenApiVersion>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: OpenApiVersion.v30,
+                      label: Text('3.0'),
+                    ),
+                    ButtonSegment(
+                      value: OpenApiVersion.v31,
+                      label: Text('3.1'),
+                    ),
+                  ],
+                  selected: {_version},
+                  onSelectionChanged: (v) => setState(() => _version = v.first),
                 ),
               ),
             ],

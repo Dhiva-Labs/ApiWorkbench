@@ -244,13 +244,21 @@ apiworkbench-cli run shop.postman_collection.json \
   -r cli,junit --reporter-junit-export results.xml
 ```
 
+It also runs an OpenAPI 3 or Swagger 2 file (JSON or YAML) directly:
+`apiworkbench-cli run petstore.yaml --env-var baseUrl=http://localhost:8080`.
+The requests come from the spec's examples, and its tags are folders for
+`--folder`.
+
 Options follow Newman:
 - Variables: `-e` (environment), `-g` (globals), `--env-var k=v` and
   `--global-var k=v`.
 - Run control: `-d` (data file), `-n` (iterations), `--folder`,
   `--delay-request`, `--timeout-request`, `--bail` and `--insecure`.
-- Reports: `-r` takes cli, json, junit and html. Each reporter has an
-  `--reporter-<name>-export` path.
+- Reports: `-r` takes cli, json, junit, html and summary. Each reporter has an
+  `--reporter-<name>-export` path. The summary reporter writes a Markdown job
+  summary (totals, failed checks, duration); without a path it is appended to
+  the file `GITHUB_STEP_SUMMARY` names, so `-r cli,summary` fills the run page
+  in GitHub Actions.
 - Files: file bodies and form-data files are read from `--working-dir`
   (default: the current folder), where relative paths start. Files outside
   it are refused unless you pass `--insecure-file-read`.
@@ -258,7 +266,22 @@ Options follow Newman:
 The runner runs the scripts of the collection you give it; only the app asks
 before running scripts from an imported collection.
 
-Run `apiworkbench-cli run --help` for the full list. It ships in the .deb,
+`apiworkbench-cli docs` writes documentation for a collection or an OpenAPI
+file, the same as the app's docs export (secret values masked, environment
+values never written):
+
+```sh
+apiworkbench-cli docs shop.json -o docs/                    # a static site
+apiworkbench-cli docs petstore.yaml -f zip -o petstore.zip  # one .zip
+apiworkbench-cli docs shop.json -f markdown --languages curl,go-nethttp
+```
+
+`-f` takes site, zip, html and markdown; `--languages` takes ids, `all` or
+`none`; `-e` names an environment so its variable names are listed. Exit
+codes: 0 written, 1 the input or output failed, 2 wrong arguments.
+
+Run `apiworkbench-cli --help`, `run --help` or `docs --help` for the full
+list. It ships in the .deb,
 .rpm and Arch package (`/usr/bin/apiworkbench-cli`), the tarball, the Windows
 zip, the snap (`apiworkbench.cli`; a confined snap reads files under your home
 folder and removable media only) and the Flatpak

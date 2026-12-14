@@ -6,6 +6,7 @@ import '../services/http_service.dart';
 import '../services/request_builder.dart' show FileReadPolicy;
 import '../services/scripting/engine_factory.dart';
 import '../services/scripting/script_engine.dart';
+import 'commands/docs.dart';
 import 'errors.dart';
 import 'loader.dart';
 import 'options.dart';
@@ -14,6 +15,7 @@ import 'reporter_cli.dart';
 import 'reporter_html.dart';
 import 'reporter_json.dart';
 import 'reporter_junit.dart';
+import 'reporter_summary.dart';
 import 'runner.dart';
 import 'version.dart';
 
@@ -46,6 +48,8 @@ Future<int> runCli(
       case ShowVersion():
         stdoutSink.writeln(cliVersion);
         return 0;
+      case Docs(:final options):
+        return await runDocs(options, out: stdoutSink, err: stderrSink);
       case Run(:final options):
         final environment = env ?? Platform.environment;
         final terminal =
@@ -58,6 +62,7 @@ Future<int> runCli(
             out: stdoutSink,
             err: stderrSink,
             engineFactory: engineFactory ?? createScriptEngine,
+            env: environment,
             color:
                 options.color &&
                 terminal &&
@@ -84,10 +89,19 @@ Future<int> _run(
   required StringSink out,
   required StringSink err,
   required ScriptEngine? Function() engineFactory,
+  required Map<String, String> env,
   required bool color,
   required bool unicode,
 }) async {
   final input = loadRun(o);
+
+  if (input.fromOpenApi) {
+    err.writeln(
+      '$cliName: ${o.file} is an OpenAPI document, so the requests come from '
+      "the spec's examples; set {{baseUrl}} and other variables with "
+      '--env-var.',
+    );
+  }
 
   final engine = engineFactory();
   final warnings = <String>[];
@@ -147,20 +161,36 @@ Future<int> _run(
 
   final wrote = <String>[];
   Object? writeError;
+  final secrets = _secrets(input);
+  // The job summary goes to the CI's summary file when it names one.
+  final stepSummary = (env['GITHUB_STEP_SUMMARY'] ?? '').trim();
   for (final name in o.reporters) {
     if (name == 'cli') continue;
     final explicit = o.exports[name];
-    final path = explicit ?? _defaultPath(name, report.startedAt);
+    final append =
+        name == 'summary' && explicit == null && stepSummary.isNotEmpty;
+    final path =
+        explicit ??
+        (append ? stepSummary : _defaultPath(name, report.startedAt));
     try {
       final text = switch (name) {
         'json' => renderJson(report),
         'junit' => renderJunit(report),
+        'summary' => renderSummary(report, secrets: secrets),
         _ => renderHtml(report),
       };
       final file = File(path);
       file.parent.createSync(recursive: true);
-      file.writeAsStringSync(text);
-      wrote.add('Wrote the $name report to $path');
+      if (append) {
+        file.writeAsStringSync(text, mode: FileMode.append);
+      } else {
+        file.writeAsStringSync(text);
+      }
+      wrote.add(
+        append
+            ? 'Appended the summary to $path'
+            : 'Wrote the $name report to $path',
+      );
     } on FileSystemException catch (e) {
       writeError =
           'Cannot write the $name report to $path: '
@@ -197,24 +227,21 @@ String _defaultPath(String reporter, DateTime at) {
   final stamp =
       '${t.year}${two(t.month)}${two(t.day)}-'
       '${two(t.hour)}${two(t.minute)}${two(t.second)}';
-  final ext = reporter == 'junit' ? 'xml' : reporter;
+  final ext = switch (reporter) {
+    'junit' => 'xml',
+    'summary' => 'md',
+    _ => reporter,
+  };
   return 'apiworkbench-reports${Platform.pathSeparator}'
       'apiworkbench-run-$stamp.$ext';
 }
 
 /// Values of the variables marked secret, which the reports mask.
-Set<String> _secrets(LoadedRun input) => {
-  for (final list in [
-    input.globals,
-    input.collection.variables,
-    ?input.environment,
-  ])
-    for (final v in list)
-      if (v.secret) ...[
-        if (v.value.isNotEmpty) v.value,
-        if ((v.current ?? '').isNotEmpty) v.current!,
-      ],
-};
+Set<String> _secrets(LoadedRun input) => secretValues([
+  input.globals,
+  input.collection.variables,
+  ?input.environment,
+]);
 
 /// Whether anything that would run holds a script.
 bool _hasScripts(LoadedRun input) {

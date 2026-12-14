@@ -1,0 +1,35 @@
+{
+  "swagger": "2.0",
+  "info": { "title": "Legacy (contract checks)", "version": "1" },
+  "host": "legacy.test",
+  "basePath": "/api",
+  "produces": ["application/json"],
+  "paths": {
+    "/users/{id}": {
+      "get": {
+        "parameters": [{ "name": "id", "in": "path", "required": true, "type": "integer" }],
+        "responses": {
+          "200": {
+            "description": "A user",
+            "headers": { "X-Total": { "type": "integer" } },
+            "schema": { "$ref": "#/definitions/User" }
+          },
+          "default": { "description": "Error", "schema": { "$ref": "#/definitions/Error" } }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "User": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "integer" },
+        "name": { "type": "string" },
+        "nickname": { "type": "string", "x-nullable": true },
+        "age": { "type": "integer", "minimum": 0, "maximum": 150, "exclusiveMaximum": true }
+      }
+    },
+    "Error": { "type": "object", "properties": { "message": { "type": "string" } } }
+  }
+}

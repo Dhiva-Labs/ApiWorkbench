@@ -530,7 +530,8 @@ paths:
       expect(c.auth.type, AuthType.bearer);
       expect(c.folders['Orders']!.description, 'Place and track orders');
       expect(c.folders.containsKey('Admin'), isFalse);
-      expect(report.folders, 2);
+      // Orders, Pets and the webhooks.
+      expect(report.folders, 3);
     });
 
     test('referenced parameters, request bodies and responses', () {
@@ -601,16 +602,27 @@ paths:
       expect(file.pathVariables, isEmpty);
     });
 
-    test('external references and webhooks are reported, not followed', () {
+    test('external references are reported, not followed', () {
       final r = request(c, 'Uses a schema from another file');
       expect(r.bodyType, BodyType.json);
       expect(r.body, isEmpty);
       expect(
         report.warnings,
-        containsAll([
-          contains('other.yaml#/components/schemas/Remote'),
-          contains('Webhooks'),
-        ]),
+        contains(contains('other.yaml#/components/schemas/Remote')),
+      );
+    });
+
+    test('webhooks become requests to your own receiver', () {
+      final hook = request(c, 'orderShipped');
+      expect(hook.method, 'POST');
+      expect(hook.url, '{{webhookUrl}}');
+      expect(hook.folder, 'Webhooks');
+      // Never the API's own credential.
+      expect(hook.auth.type, AuthType.none);
+      expect(c.variables.map((v) => v.key), contains('webhookUrl'));
+      expect(
+        report.warnings,
+        contains(contains('1 webhook was imported into the "Webhooks"')),
       );
     });
 
