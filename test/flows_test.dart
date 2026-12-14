@@ -7,7 +7,10 @@ import 'package:api_workbench/services/flows/flow_engine.dart'
 import 'package:api_workbench/services/flows/flow_match.dart';
 import 'package:api_workbench/services/flows/flow_model.dart';
 import 'package:api_workbench/services/grpc/grpc.dart';
+import 'package:api_workbench/services/collection_diff.dart';
 import 'package:api_workbench/services/http_service.dart';
+import 'package:api_workbench/services/postman_import.dart';
+import 'package:api_workbench/services/workspace.dart';
 import 'package:api_workbench/services/runner.dart';
 import 'package:api_workbench/services/scripting/engine_factory.dart';
 import 'package:api_workbench/services/scripting/script_engine.dart';
@@ -166,6 +169,36 @@ void main() {
       cfg.saveTo(r);
       expect(r.protocolConfig.containsKey('service'), isFalse);
       expect(FlowConfig.of(r).steps, hasLength(1));
+    });
+
+    test('flows survive workspace export and import, and show in history '
+        'diffs', () {
+      final req = flowRequest(RequestKind.sse, 'https://x.test/events', [
+        expectMsg(FlowMatch.any, event: 'ready', captures: {'id': 'id'}),
+        FlowStep(kind: FlowStepKind.wait, ms: 10),
+      ], timeoutMs: 9000);
+      final col = CollectionModel(name: 'Realtime', requests: [req]);
+      final json = buildWorkspaceJson([col], const []);
+      // The app's import (file paths cleared) and the CLI's keep the flow.
+      for (final keep in [false, true]) {
+        final back = importApiFile(
+          json,
+          keepFilePaths: keep,
+        ).collections.single.requests.single;
+        final flow = FlowConfig.of(back);
+        expect(flow.timeoutMs, 9000);
+        expect(flow.steps.first.event, 'ready');
+        expect(flow.steps.first.captures, {'id': 'id'});
+        expect(flow.steps.last.ms, 10);
+      }
+
+      final edited = req.clone(sameId: true);
+      FlowConfig.of(edited)
+        ..steps.add(FlowStep(kind: FlowStepKind.close))
+        ..saveTo(edited);
+      final changes = diffRequests(req, edited);
+      expect(changes.single.field, 'Protocol settings');
+      expect(changes.single.after.join('\n'), contains('close'));
     });
 
     test('bad values fall back to defaults', () {

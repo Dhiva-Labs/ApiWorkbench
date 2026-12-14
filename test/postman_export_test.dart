@@ -525,6 +525,14 @@ void main() {
             name: 'Rpc',
             kind: RequestKind.grpc,
             url: 'x.test:50051',
+            protocolConfig: {
+              'flow': {
+                'steps': [
+                  {'type': 'send', 'text': '{}'},
+                  {'type': 'expectStatus', 'status': 'OK'},
+                ],
+              },
+            },
           ),
         ],
       );
@@ -533,7 +541,10 @@ void main() {
       expect(e.skipped, hasLength(2));
       expect(e.skipped[0], contains('WebSocket'));
       expect(e.skipped[0], contains('Socket'));
+      expect(e.skipped[0], isNot(contains('flow')));
       expect(e.skipped[1], contains('gRPC'));
+      // A flow is left out with its request, and the summary says so.
+      expect(e.skipped[1], contains('"Rpc" and its 2-step flow'));
       expect(decode(e)['item'], hasLength(1));
     });
 
