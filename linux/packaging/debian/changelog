@@ -1,3 +1,19 @@
+apiworkbench (1.6.0) noble; urgency=medium
+
+  * WebSocket, Server-Sent Events and gRPC requests get flows (send, expect,
+    capture, wait, close) and run in the collection runner and the
+    command-line runner, with every step in the reports.
+  * OpenAPI: export 3.1, import from a URL and from several files, webhooks,
+    sync a collection from its spec, and check responses against the spec.
+  * Docs: a searchable multi-page docs site with code samples, also from an
+    OpenAPI file and from the command line (apiworkbench-cli docs).
+  * Tests: pattern, type, array length, header, JSON schema and OpenAPI
+    checks; shared script libraries through pm.require.
+  * apiworkbench-cli: run an OpenAPI file directly, a Markdown job summary,
+    --openapi and --contract.
+
+ -- Dhivakar R <dhivakar1010@gmail.com>  Tue, 15 Dec 2026 12:00:00 +0530
+
 apiworkbench (1.5.0) noble; urgency=medium
 
   * Security: redirects to another site no longer carry credentials;
