@@ -1,6 +1,6 @@
-# Play Console listing — ApiWorkbench 1.3.0
+# Play Console listing — ApiWorkbench 1.5.0
 
-Every claim below was checked against the code on `release/play-1.3.0`. The
+Every claim below was checked against the code of 1.5.0 (tag `v1.5.0`). The
 Play build is made with `tool/build_play_aab.sh`, which leaves out the
 third-party meme clips (`--dart-define=CHAOS_MEME_SOUNDS=false`), so the
 listing does not mention them. Keyboard shortcuts and the desktop icon rail
@@ -22,9 +22,9 @@ ApiWorkbench
 *(Play limit: 80 characters)*
 
 ```
-API client for REST and GraphQL: collections, tests, runner and load testing
+API client for REST, GraphQL, gRPC and WebSocket, with scripts and tests
 ```
-76 characters. No superlatives, no third-party names.
+72 characters. No superlatives, no third-party names.
 
 ---
 
@@ -32,50 +32,53 @@ API client for REST and GraphQL: collections, tests, runner and load testing
 *(Play limit: 4000 characters)*
 
 ```
-ApiWorkbench is an API client for building, sending and testing HTTP requests on your phone or tablet. No account, no ads, no analytics: it sends a request only when you ask it to, and only to the address you enter.
+ApiWorkbench is an API client for building, sending and testing requests on your phone or tablet. No account, no ads, no analytics: it sends a request only when you ask it to, and only to the address you enter. Passwords, tokens and secret variables are encrypted with a key held in the Android Keystore.
 
 BUILD REQUESTS
-• Every HTTP method, including the new QUERY method
-• Query params, headers, and JSON, text, XML, form-urlencoded, multipart form-data, binary file and GraphQL bodies, with a JSON beautifier
-• Bearer token, Basic and API key auth
-• HTTP/1.1, HTTP/2 and HTTP/3 (QUIC)
-• Accept self-signed certificates for local dev servers; set your own connect and response timeouts
+• Every HTTP method, including the new QUERY method, over HTTP/1.1, HTTP/2 or HTTP/3
+• Query and path parameters, headers, and JSON, text, XML, form-urlencoded, multipart, binary file and GraphQL bodies
+• Auth: Bearer, Basic, API key, OAuth 2.0 (with PKCE and token refresh), OAuth 1.0, Digest, NTLM, AWS Signature v4, Hawk, Akamai EdgeGrid and JWT. Folders and collections can share their auth
+• A cookie jar and cookie manager, per-request settings, a proxy, a custom CA and client certificates
 • Request tabs: keep several requests open at once
 
-ORGANISE
-• Collections with folders
-• Environments and collection variables: write {{baseUrl}} once and switch environments in one tap
-• Dynamic variables such as {{$guid}}, {{$timestamp}} and {{$randomEmail}}
-• History of your last 100 sends; reopen any of them
+BEYOND HTTP
+• WebSocket, Socket.IO, MQTT and Server-Sent Events with a live message log
+• gRPC with server reflection or .proto files, for all four call types
+• GraphQL schema by introspection: browse it, insert fields and get suggestions while you type
 
-IMPORT AND SHARE
-• Import Postman collections (v1, v2.0 and v2.1), environments, globals and full data exports. Folders, auth, variables and every body type carry over, and common test checks become Tests
-• Import a request from a cURL command, or copy any request as one
-• Export your workspace to a file and import it on another device
-• Save a request and its response as a Markdown document, with auth tokens masked
-
-TEST
-• Assertions after every send: status code, body text, JSON fields (data.items[0].id), headers, response time
+SCRIPTS AND TESTS
+• Pre-request and post-response JavaScript with the pm API you know from Postman: pm.test, pm.expect, pm.sendRequest, variables, cookies and pm.visualizer, with lodash, moment, crypto-js and ajv
+• Tests without code: status, body text, JSON fields (data.items[0].id), headers and response time
 • Captures: save a token or an id from a response into a variable for the next request
-• Collection runner: run a folder or a collection for up to 100 iterations, with a pass/fail list and latency stats
-• Monitor mode re-runs requests every few seconds; data-driven runs take a JSON array of variable sets
-• Load testing with up to 1,000 parallel users, by iterations, duration or until stopped, with live throughput and p50/p95/p99 latency. Save the call log as an HTML, CSV or JSON report
+• Collection runner with iterations, delays and data files (CSV or JSON), plus a monitor mode that re-runs every few seconds
+• Load testing with up to 1,000 parallel users and live p50/p95/p99 latency. Save the call log as an HTML, CSV or JSON report, with credentials masked
+
+IMPORT, EXPORT AND SHARE
+• Postman collections (v1, v2.0, v2.1), environments, globals and data exports, both ways
+• OpenAPI 3.0 and 3.1, Swagger 2.0 and HAR import; export a collection as OpenAPI
+• cURL import and export, and code for the request in 19 languages
+• Workspace export to move to another device; passwords and tokens stay out unless you include them
+• Documentation for a request or a whole collection as HTML or Markdown, secrets masked
+• Imported collections ask before running their scripts the first time
+
+ORGANISE
+• Collections with folders, environments, globals and collection variables: write {{baseUrl}} once and switch environments in one tap
+• Dynamic variables such as {{$guid}} and {{$timestamp}}
+• History of your last 100 sends, version history for each collection, and saved examples
 
 READ RESPONSES
-• Status, latency and size at a glance
-• Syntax-highlighted JSON, a raw view and a sortable headers table
-• Copy any response
-
-CHAOS MODE (OPTIONAL)
-• A sound for each kind of status, confetti on success and a screen shake on errors. Import your own clips and map them to status codes
+• Status, latency and size at a glance, syntax-highlighted JSON, raw and preview views, headers, cookies and find in body
+• A console with every request on the wire, redirects included
 
 FITS YOUR SCREEN
-• Phone layout with a navigation drawer and request and response tabs; wider screens get the side panel and a draggable splitter
-• Help for every field, with an example: long-press to see it, and turn it off once you know your way around
+• Phone layout with a navigation drawer and request and response tabs; wider screens get a side panel and a draggable splitter
+• Help on every field, with an example: long-press to see it
 • Teal light and dark themes, and Graphite
+• Optional Chaos Mode: a sound for each kind of status and confetti on success
 
-ApiWorkbench also runs on Windows, Linux and macOS.
+ApiWorkbench also runs on Windows and Linux, with a command-line runner for CI.
 ```
+3224 characters. Android notes: picking a folder of .proto files is not available (single files are), and the command-line runner is desktop-only.
 
 ---
 
