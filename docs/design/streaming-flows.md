@@ -277,13 +277,23 @@ message=...>`.
 
 - **A new check type for `expect`.** Add a value to `FlowMatch`
   (`flow_model.dart`), with its label and whether it uses `path` or `value`.
-  Then add a case to `matchMessage` (`flow_match.dart`). The Flow tab builds
-  its dropdown from `FlowMatch.values` and shows the path and value fields
-  from the same flags.
+  Then add a case to `matchMessage` (`flow_match.dart`) and to the label in
+  `flowStepLabel` (the compiler points at both, because the switches are
+  exhaustive). The Flow tab builds its dropdown from `FlowMatch.values` and
+  shows the path and value fields from the same flags. Its value field's
+  label and help (`_StepCard._fields` in `lib/ui/protocols/flow_tab.dart`)
+  can get a case too. `jsonValueEquals` in `flow_match.dart` is the JSON
+  comparison to reuse.
 - **A new HTTP assertion.** Add a value to `AssertKind` (`models.dart`) and a
   case to the switch in `_one` (`assertions.dart`). The two share
   `jsonAtPath`.
-- **New CLI subcommands.** `parseCommandLine` (`lib/cli/options.dart`) adds
-  parsers with `addCommand`. `runCli` (`lib/cli/cli.dart`) switches on the
-  parsed command (`ShowHelp`, `ShowVersion`, `Run`); a new command is a new
-  case there. Flows run through `CliRunner` like any request.
+- **New CLI subcommands.**
+  - `_parser()` in `lib/cli/options.dart` registers each command with
+    `addCommand`.
+  - `parseCommandLine` assumes today that the only command is `run`. It must
+    branch on `top.command!.name` before it reads the run options.
+  - Each command is a subclass of the sealed `Command`, and `runCli`
+    (`lib/cli/cli.dart`) switches on them (`ShowHelp`, `ShowVersion`, `Run`).
+    A new command is a new subclass and a new case.
+
+  Flows run through `CliRunner` and `RequestExecutor` like any request.
