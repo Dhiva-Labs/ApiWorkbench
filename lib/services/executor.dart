@@ -3,10 +3,21 @@ import 'assertions.dart';
 import 'auth/auth.dart';
 import 'captures.dart';
 import 'console_events.dart';
+import 'flows/flow_engine.dart';
+import 'flows/flow_model.dart';
+import 'flows/flow_transports.dart';
+import 'grpc/grpc_config.dart';
 import 'http_service.dart';
+import 'net_config.dart' show createIoClient;
+import 'protocols/sse_connection.dart';
+import 'protocols/websocket_connection.dart';
+import 'request_builder.dart' show FileReadPolicy, RequestBuildException;
 import 'scripting/script_engine.dart';
 import 'scripting/script_trust.dart';
 import 'var_scopes.dart';
+
+export 'flows/flow_engine.dart'
+    show FlowResult, FlowStepResult, FlowStepState, FlowMessage, FlowDirection;
 
 /// Where and how one request runs.
 class ExecContext {
@@ -20,6 +31,7 @@ class ExecContext {
     this.runScripts = true,
     this.record = true,
     this.onAuthUpdated,
+    this.timeout,
   });
 
   final VarScopes scopes;
@@ -41,6 +53,10 @@ class ExecContext {
   /// An auth scheme stored new settings (e.g. a refreshed OAuth token) on
   /// the request's or its parent's auth.
   final void Function()? onAuthUpdated;
+
+  /// Longest a WebSocket, SSE or gRPC flow may run, below its own limit
+  /// (the CLI's `--timeout-request`). HTTP requests ignore it.
+  final Duration? timeout;
 }
 
 class ExecResult {
@@ -54,6 +70,8 @@ class ExecResult {
     this.next,
     this.visualizer,
     this.skipped = false,
+    this.skipReason,
+    this.flow,
   });
 
   final ResponseData response;
@@ -67,14 +85,25 @@ class ExecResult {
   final NextRequest? next;
   final VisualizerOutput? visualizer;
 
-  /// A pre-request script called `pm.execution.skipRequest()`.
+  /// A pre-request script called `pm.execution.skipRequest()`, or the
+  /// request's kind does not run (see [skipReason]).
   final bool skipped;
 
+  /// Why the request was skipped when no script asked for it (Socket.IO
+  /// and MQTT requests); null otherwise.
+  final String? skipReason;
+
+  /// The steps, transcript and status of a WebSocket, SSE or gRPC request.
+  final FlowResult? flow;
+
   /// Transport worked, no script failed, every check passed, and — when
-  /// there are no checks — the status is not 4xx/5xx.
+  /// there are no checks — the status is not 4xx/5xx. A flow passes when
+  /// every step and script test passed.
   bool get pass {
     if (skipped) return true;
     if (response.error != null || scriptError != null) return false;
+    final f = flow;
+    if (f != null) return f.pass && scriptTests.every((t) => t.pass);
     if (assertions.isEmpty && scriptTests.isEmpty) {
       return response.statusCode < 400;
     }
@@ -97,7 +126,24 @@ class RequestExecutor {
   final HttpService http;
   ScriptEngine? engine;
 
+  /// Flows running now, by [ExecContext.tabId].
+  final Map<String, FlowCancel> _flows = {};
+
+  /// Stops the flow running for [tabId], if any (HTTP requests are
+  /// cancelled through [HttpService.cancel]).
+  void cancelFlow(String tabId, [String reason = 'Cancelled.']) =>
+      _flows[tabId]?.cancel(reason);
+
   Future<ExecResult> execute(RequestModel request, ExecContext ctx) async {
+    final skipReason = flowSkipReason(request.kind);
+    if (skipReason != null) {
+      return ExecResult(
+        response: ResponseData(error: skipReason),
+        sent: request,
+        skipped: true,
+        skipReason: skipReason,
+      );
+    }
     final working = request.clone(sameId: true);
     final col = ctx.collection;
     final settings = http.settings;
@@ -180,6 +226,19 @@ class RequestExecutor {
       }
     }
 
+    if (runsAsFlow(working.kind)) {
+      return _runFlow(
+        working,
+        ctx,
+        engine,
+        info,
+        sendFromScript,
+        logs,
+        tests,
+        next,
+      );
+    }
+
     // Inherit resolves to the live folder/collection auth; a request's own
     // auth is the working copy, whose updates are copied back below.
     final auth = resolveAuth(working, col);
@@ -243,6 +302,124 @@ class RequestExecutor {
       scriptError: scriptError,
       next: next,
       visualizer: visualizer,
+    );
+  }
+}
+
+extension on RequestExecutor {
+  /// The connection, steps and test scripts of a WebSocket, SSE or gRPC
+  /// request whose pre-request scripts already ran.
+  Future<ExecResult> _runFlow(
+    RequestModel working,
+    ExecContext ctx,
+    ScriptEngine? engine,
+    ScriptInfo info,
+    Future<ResponseData> Function(RequestModel) sendFromScript,
+    List<ConsoleLine> logs,
+    List<ScriptTestResult> tests,
+    NextRequest? next,
+  ) async {
+    final settings = http.settings;
+    final vars = ctx.scopes.resolve();
+    final verify = working.settings.verifySsl ?? settings.verifySsl;
+    final net = settings.network;
+    final policy = FileReadPolicy.current;
+    final FlowTransport transport;
+    try {
+      transport = switch (working.kind) {
+        RequestKind.websocket => WebSocketFlowTransport(
+          WebSocketConfig.fromRequest(
+            working,
+            vars,
+            clientFactory: () => createIoClient(net, verifySsl: verify),
+          ),
+        ),
+        RequestKind.sse => SseFlowTransport(
+          SseConfig.fromRequest(
+            working,
+            vars,
+            clientFactory: () => createIoClient(net, verifySsl: verify),
+          ),
+        ),
+        _ => GrpcFlowTransport(
+          request: working,
+          vars: vars,
+          verify: GrpcConfig.of(working).verify && verify,
+          readable: policy == null
+              ? null
+              : (path) => policy.resolve(path, 'The .proto file'),
+        ),
+      };
+    } on RequestBuildException catch (e) {
+      return ExecResult(
+        response: ResponseData(error: e.message),
+        sent: working,
+        scriptTests: tests,
+        logs: logs,
+        next: next,
+        flow: FlowResult(
+          kind: working.kind,
+          opened: false,
+          steps: const [],
+          transcript: const [],
+          error: e.message,
+        ),
+      );
+    }
+
+    final cancel = FlowCancel();
+    _flows[ctx.tabId] = cancel;
+    final FlowResult flow;
+    try {
+      flow = await runFlow(
+        request: working,
+        scopes: ctx.scopes,
+        transport: transport,
+        cancel: cancel,
+        limit: ctx.timeout,
+      );
+    } finally {
+      if (identical(_flows[ctx.tabId], cancel)) _flows.remove(ctx.tabId);
+    }
+    final res = ResponseData(
+      error: flow.opened && flow.error == null
+          ? null
+          : (flow.error ?? 'Could not connect.'),
+      durationMs: flow.durationMs,
+      finalUrl: working.url,
+    );
+
+    String? scriptError;
+    if (engine != null && res.error == null) {
+      final post = scriptChain(working, ctx.collection, ScriptPhase.test);
+      if (post.isNotEmpty) {
+        final out = await engine.run(
+          post,
+          ScriptContext(
+            phase: ScriptPhase.test,
+            request: working,
+            scopes: ctx.scopes,
+            info: info,
+            sendRequest: sendFromScript,
+            timeoutMs: http.settings.scriptTimeoutMs,
+            protocol: working.kind.label,
+            messages: [for (final m in flow.messages) m.toScript()],
+          ),
+        );
+        logs.addAll(out.logs);
+        tests.addAll(out.tests);
+        next = out.next ?? next;
+        scriptError = out.error;
+      }
+    }
+    return ExecResult(
+      response: res,
+      sent: working,
+      scriptTests: tests,
+      logs: logs,
+      scriptError: scriptError,
+      next: next,
+      flow: flow,
     );
   }
 }
