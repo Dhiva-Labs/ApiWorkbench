@@ -94,14 +94,7 @@ class GrpcTabSession extends ChangeNotifier implements TabSession {
   static Map<String, String> metadataOf(
     GrpcConfig cfg,
     Map<String, String> vars,
-  ) => {
-    for (final m in cfg.metadata)
-      if (m.enabled && m.key.trim().isNotEmpty)
-        substituteVars(m.key.trim(), vars).toLowerCase(): substituteVars(
-          m.effective,
-          vars,
-        ),
-  };
+  ) => cfg.resolvedMetadata(vars);
 
   /// Loads services by reflection or from the .proto files of [cfg].
   Future<void> loadSchema(
