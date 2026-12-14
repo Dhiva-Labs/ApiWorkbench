@@ -180,7 +180,8 @@ pm.test('three ticks', () => {
     ], engine: createScriptEngine);
     expect(r.code, 0, reason: '${r.out}\n${r.err}');
 
-    // The secret went over the wire, but no report shows it.
+    // The secret went over the wire, but no report shows it, nor the
+    // cookie the gRPC server set in its response headers.
     expect(ws.received, contains('echo:key=$secret'));
     for (final text in [
       r.out,
@@ -189,7 +190,9 @@ pm.test('three ticks', () => {
       File(html).readAsStringSync(),
     ]) {
       expect(text, isNot(contains(secret)));
+      expect(text, isNot(contains('s3ss10n-cookie')));
     }
+    expect(File(json).readAsStringSync(), contains('set-cookie: sid='));
 
     // cli: a line per step, the transcript with --verbose, the skip reason.
     expect(r.out, contains('WS ${ws.url}'));
@@ -234,6 +237,15 @@ pm.test('three ticks', () => {
     expect(xml, contains('name="Status is OK (end of call)"'));
     expect(xml, contains('<skipped message="Socket.IO requests are not run'));
     expect(xml, contains('<system-out>'));
+    // The JUnit schema orders a suite's test cases before its system-out.
+    final tickerSuite = xml.substring(
+      xml.indexOf('<testsuite name="Ticker"'),
+      xml.indexOf('</testsuite>', xml.indexOf('<testsuite name="Ticker"')),
+    );
+    expect(
+      tickerSuite.indexOf('<system-out>'),
+      greaterThan(tickerSuite.lastIndexOf('<testcase')),
+    );
     expect(xml, contains('RECEIVED [greeting]'));
     expect(xml, isNot(contains('<failure')));
 
@@ -361,6 +373,66 @@ pm.test('three ticks', () => {
     );
     expect((long['text'] as String).length, lessThan(2010));
     expect(long['size'], 5000);
+  });
+
+  test('a request whose settings cannot be read fails alone', () async {
+    final broken = flow(
+      'Broken',
+      RequestKind.grpc,
+      '127.0.0.1:${grpc.port}',
+      [],
+    )..protocolConfig['tls'] = 'yes';
+    final col = CollectionModel(
+      name: 'Mixed',
+      requests: [
+        broken,
+        flow('Next', RequestKind.websocket, ws.url, [
+          FlowStep(kind: FlowStepKind.send, text: 'echo:after the broken one'),
+          expectMsg(FlowMatch.equals, value: 'after the broken one'),
+        ]),
+      ],
+    );
+    final json = '${dir.path}/broken.json';
+    final r = await cli([
+      'run',
+      workspace([col]),
+      '--reporter-json-export',
+      json,
+    ]);
+    expect(r.code, 1, reason: r.out);
+    expect(r.out, contains('The saved gRPC settings cannot be read'));
+    expect(ws.received, contains('echo:after the broken one'));
+    final runs =
+        (jsonDecode(File(json).readAsStringSync()) as Map)['executions']
+            as List;
+    expect(runs.map((e) => (e as Map)['passed']), [false, true]);
+  });
+
+  test('credentials in a WebSocket URL are masked in transcripts', () async {
+    final col = CollectionModel(
+      name: 'Token in URL',
+      requests: [
+        flow(
+          'Ticker',
+          RequestKind.websocket,
+          '${ws.url}?access_token=plain-tok-123',
+          [],
+        ),
+      ],
+    );
+    final json = '${dir.path}/url.json';
+    final r = await cli([
+      'run',
+      workspace([col]),
+      '--verbose',
+      '--reporter-json-export',
+      json,
+    ]);
+    expect(r.code, 0, reason: r.out);
+    expect(r.out, contains('Connecting to ws://127.0.0.1'));
+    for (final text in [r.out, File(json).readAsStringSync()]) {
+      expect(text, isNot(contains('plain-tok-123')));
+    }
   });
 
   test('.proto files outside the working directory are refused', () async {

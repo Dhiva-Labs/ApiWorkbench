@@ -205,16 +205,25 @@ class CliRunner {
         for (final l in exec.logs)
           ConsoleLine(l.level, m(l.message), at: l.at, source: l.source),
       ],
-      flow: exec.flow == null ? null : _flow(exec.flow!, m),
+      flow: exec.flow == null ? null : _flow(exec.flow!, mask),
     );
   }
+
+  static final _wsUrl = RegExp(
+    r'''wss?://[^\s"'<>\\]+''',
+    caseSensitive: false,
+  );
 
   static String _timedOut(Duration d) =>
       'The request timed out after ${d.inMilliseconds} ms.';
 
   /// A flow as reports show it: step messages and transcript masked, each
   /// message and the transcript cut to size.
-  static FlowReport _flow(FlowResult f, String Function(String) m) {
+  static FlowReport _flow(FlowResult f, Redactor mask) {
+    // Redactor.text masks http(s) URLs inside text; WebSocket URLs (in
+    // "Connecting to ws://..." notes) get the same treatment here.
+    String m(String s) =>
+        mask.text(s).replaceAllMapped(_wsUrl, (x) => mask.url(x[0]!));
     const limit = FlowReport.transcriptLimit;
     final all = f.transcript;
     final kept = all.length > limit ? all.sublist(0, limit) : all;

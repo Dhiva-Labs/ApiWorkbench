@@ -18,6 +18,7 @@ import '../grpc/reflection_client.dart';
 import '../protocols/live_connection.dart';
 import '../protocols/sse_connection.dart';
 import '../protocols/websocket_connection.dart';
+import '../redact.dart' show Redactor;
 import '../request_builder.dart';
 import 'flow_engine.dart';
 import 'flow_model.dart';
@@ -186,7 +187,7 @@ class GrpcFlowTransport extends FlowCallTransport {
   GrpcFlowTransport({
     required this.request,
     required this.vars,
-    required this.verify,
+    required this.verifySetting,
     this.readable,
   });
 
@@ -196,9 +197,9 @@ class GrpcFlowTransport extends FlowCallTransport {
   /// Variables at the time the call starts (address, metadata, deadline).
   final Map<String, String> vars;
 
-  /// Check the server's certificate (the request's switch and the TLS
-  /// settings agree on it).
-  final bool verify;
+  /// The app's (or the request's) TLS setting; the request's own gRPC
+  /// "verify" switch must also be on for certificates to be checked.
+  final bool verifySetting;
 
   /// Where .proto files may be read from (see [loadProtoFiles]).
   final String Function(String path)? readable;
@@ -208,7 +209,7 @@ class GrpcFlowTransport extends FlowCallTransport {
   MethodDescriptor? _method;
   DescriptorPool? _pool;
   FlowTranscript? _t;
-  late final GrpcConfig _cfg = GrpcConfig.of(request);
+  late GrpcConfig _cfg;
   GrpcStatus? _status;
 
   @override
@@ -220,7 +221,13 @@ class GrpcFlowTransport extends FlowCallTransport {
   @override
   Future<void> open(FlowTranscript transcript) async {
     _t = transcript;
-    final cfg = _cfg;
+    final GrpcConfig cfg;
+    try {
+      cfg = _cfg = GrpcConfig.of(request);
+    } catch (e) {
+      throw FlowError('The saved gRPC settings cannot be read: $e');
+    }
+    final verify = cfg.verify && verifySetting;
     final address = substituteVars(request.url, vars);
     final GrpcTarget target;
     try {
@@ -327,11 +334,22 @@ class GrpcFlowTransport extends FlowCallTransport {
       case GrpcEventKind.error:
         t.note('${e.title}${e.body == null ? '' : '\n${e.body}'}', error: true);
       case GrpcEventKind.headers || GrpcEventKind.trailers:
-        t.note('${e.title}${e.body == null ? '' : '\n${e.body}'}');
+        t.note('${e.title}${e.body == null ? '' : '\n${_masked(e.body!)}'}');
       case GrpcEventKind.info:
         t.note(e.title);
     }
   }
+
+  /// `key: value` metadata lines with credential values (cookies, tokens)
+  /// masked, as reports mask HTTP headers.
+  static String _masked(String lines) => [
+    for (final line in lines.split('\n'))
+      if (line.indexOf(':') case final i when i > 0)
+        '${line.substring(0, i)}: '
+            '${Redactor.standard.headerValue(line.substring(0, i), line.substring(i + 1).trim())}'
+      else
+        line,
+  ].join('\n');
 
   static String _compact(String json) {
     try {

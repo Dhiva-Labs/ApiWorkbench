@@ -77,6 +77,8 @@ class EchoService extends Service {
   Future<List<int>> _say(ServiceCall call, Future<List<int>> req) async {
     final r = _decode(await req);
     call.headers!['x-echo'] = call.clientMetadata!['x-token'] ?? '-';
+    // A credential header, which reports must mask.
+    call.headers!['set-cookie'] = 'sid=s3ss10n-cookie; Path=/';
     call.trailers!['x-done'] = 'yes';
     return codec.encode(reply, {
       'text': 'hello ${r['text']}',

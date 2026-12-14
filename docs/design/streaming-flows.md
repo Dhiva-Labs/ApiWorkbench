@@ -237,7 +237,14 @@ message=...>`.
   `FileReadPolicy.current`, so the working-directory rule and
   `--insecure-file-read` apply.
 - **Reports.** Step messages, transcripts, gRPC status messages and captured
-  previews pass through the run's `Redactor`.
+  previews pass through the run's `Redactor`. Credential values in gRPC
+  response headers and trailers (`set-cookie`, `authorization`, API key
+  headers) are masked when they enter the transcript, as HTTP reports mask
+  them. Credential query parameters in `ws://` and `wss://` URLs inside
+  transcript lines are masked too.
+- **Robustness.** A request whose saved settings cannot be read fails on
+  its own, with a message. The runner and the CLI go on with the next
+  request.
 - **Untrusted scripts.** See Scripts above.
 
 ## Persistence
@@ -258,6 +265,11 @@ message=...>`.
 - `equals` compares JSON structurally when both sides parse. The issue only
   asked for "equals". Byte-exact comparison of JSON would break on spacing.
 - Flow runs force auto-reconnect off (see Time limits).
+- A gRPC request without steps whose server or bidirectional stream is
+  still running after the listen window passes, and the call is cancelled.
+  The issue asked for "status OK", but a stream that never ends has no
+  status to wait for. A unary or client-streaming call is always waited for
+  and must end with OK.
 - The protocol views get a Scripts tab. The issue did not ask for it, but
   without it the scripts that now run could not be edited in the app.
 

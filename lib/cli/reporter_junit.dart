@@ -31,12 +31,6 @@ String renderJunit(RunReport r) {
       'skipped="$suiteSkipped" time="${seconds(s.durationMs)}" '
       'timestamp="${s.at.toUtc().toIso8601String()}">',
     );
-    final flow = s.flow;
-    if (flow != null && flow.transcript.isNotEmpty) {
-      suites.writeln(
-        '    <system-out>${xmlEscape(_transcript(flow))}</system-out>',
-      );
-    }
     for (var i = 0; i < cases.length; i++) {
       final c = cases[i];
       // The request's time goes on its first case, so the cases add up.
@@ -60,6 +54,13 @@ String renderJunit(RunReport r) {
             '</testcase>',
           );
       }
+    }
+    // The schema puts system-out after the test cases.
+    final flow = s.flow;
+    if (flow != null && flow.transcript.isNotEmpty) {
+      suites.writeln(
+        '    <system-out>${xmlEscape(_transcript(flow))}</system-out>',
+      );
     }
     suites.writeln('  </testsuite>');
   }
