@@ -758,6 +758,38 @@ class _ProtocolUrlBarState extends State<ProtocolUrlBar> {
   }
 }
 
+// ---------------- Flow and Scripts tabs ----------------
+
+/// Hover help of the Flow tab.
+const flowTabHelp =
+    'Steps that send messages and check what comes back, run with Run flow, '
+    'by the collection runner and by apiworkbench-cli. Each step passes or '
+    'fails.';
+
+String flowTabExample(RequestKind kind) => switch (kind) {
+  RequestKind.sse => 'Expect event "ready" → Expect JSON price exists',
+  RequestKind.grpc => 'Send {"name":"Ada"} → Expect JSON message = "hi Ada"',
+  _ => 'Send {"op":"subscribe"} → Expect JSON type = "ready"',
+};
+
+/// "Flow" or "Flow (3)".
+String flowTabLabel(RequestModel r) {
+  final steps = r.protocolConfig['flow'];
+  final n = steps is Map && steps['steps'] is List
+      ? (steps['steps'] as List).length
+      : 0;
+  return n == 0 ? 'Flow' : 'Flow ($n)';
+}
+
+/// Hover help of the Scripts tab of a WebSocket, SSE or gRPC request.
+const scriptsTabHelp =
+    'JavaScript run around a flow: the pre-request script before connecting '
+    '(it can set variables), the test script after the flow, with '
+    'pm.messages and pm.test. pm.response does not exist here.';
+
+const scriptsTabExample =
+    "pm.test('got 3 ticks', () => pm.expect(pm.messages.length).to.be.above(3));";
+
 // ---------------- Form pieces ----------------
 
 /// Padding and spacing of a tab page.

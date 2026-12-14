@@ -17,6 +17,15 @@ import '../help_tip.dart';
 import '../kv_editor.dart';
 import '../tab_memory.dart';
 import '../adaptive.dart';
+import '../request/scripts_tab.dart';
+import 'flow_tab.dart';
+import 'protocol_widgets.dart'
+    show
+        flowTabHelp,
+        flowTabExample,
+        flowTabLabel,
+        scriptsTabHelp,
+        scriptsTabExample;
 
 /// Which editor tab (Message, Metadata, ...) each gRPC tab shows.
 final _selectedTab = Expando<int>('grpc editor tab');
@@ -468,8 +477,8 @@ class _GrpcEditorState extends State<GrpcEditor> {
         if (_session.schemaError != null) _schemaErrorBanner(),
         Expanded(
           child: DefaultTabController(
-            length: 4,
-            initialIndex: TabMemory.initialIndex(_selectedTab, widget.tab, 4),
+            length: 6,
+            initialIndex: TabMemory.initialIndex(_selectedTab, widget.tab, 6),
             child: TabMemory(
               owner: widget.tab,
               memory: _selectedTab,
@@ -517,6 +526,18 @@ class _GrpcEditorState extends State<GrpcEditor> {
                         example: 'Deadline 5000 ms',
                         child: Tab(text: 'Settings'),
                       ),
+                      HelpHover(
+                        flowTabHelp,
+                        title: 'Flow',
+                        example: flowTabExample(RequestKind.grpc),
+                        child: Tab(text: flowTabLabel(_req)),
+                      ),
+                      HelpHover(
+                        scriptsTabHelp,
+                        title: 'Scripts',
+                        example: scriptsTabExample,
+                        child: const Tab(text: 'Scripts'),
+                      ),
                     ],
                   ),
                   Divider(height: 1, color: Palette.border),
@@ -527,6 +548,11 @@ class _GrpcEditorState extends State<GrpcEditor> {
                         _metadataTab(),
                         _protoTab(),
                         _settingsTab(),
+                        FlowTab(tab: widget.tab),
+                        ScriptsTab(
+                          request: _req,
+                          onChanged: context.read<AppState>().touchActive,
+                        ),
                       ],
                     ),
                   ),
