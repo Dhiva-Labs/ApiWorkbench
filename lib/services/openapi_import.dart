@@ -125,6 +125,12 @@ class _Converted {
   final List<String> notes;
 }
 
+/// The folder webhook requests are imported into.
+const webhooksFolder = 'Webhooks';
+
+/// The collection variable webhook requests are sent to.
+const webhookUrlVariable = 'webhookUrl';
+
 /// Methods that become requests, as written in a path item.
 const _methods = {
   'get',
@@ -171,6 +177,7 @@ class _Importer {
 
   final folderNames = <String>{};
   int requests = 0;
+  int webhooks = 0;
   int skippedTrace = 0;
 
   _Converted convert() {
@@ -236,9 +243,12 @@ class _Importer {
       });
     });
 
+    _webhooks();
+
     if (requests == 0) {
       throw const FormatException(
-        'The document has no operations under "paths" to import.',
+        'The document has no operations under "paths" (or "webhooks") to '
+        'import.',
       );
     }
 
@@ -255,8 +265,13 @@ class _Importer {
         'skipped.',
       );
     }
-    if (_map(doc['webhooks']).isNotEmpty) {
-      notes.add('Webhooks in the document are not imported.');
+    if (webhooks > 0) {
+      notes.add(
+        '$webhooks ${webhooks == 1 ? 'webhook was' : 'webhooks were'} '
+        'imported into the "$webhooksFolder" folder as requests to your own '
+        'receiver. Set the $webhookUrlVariable variable to where it listens '
+        '(for example http://localhost:3000/webhook).',
+      );
     }
     if (externalRefs.isNotEmpty) {
       final sample = externalRefs.take(2).join(', ');
@@ -283,6 +298,80 @@ class _Importer {
       unsupportedAuth,
       notes.toList(),
     );
+  }
+
+  // -- webhooks --
+
+  /// OpenAPI 3.1 `webhooks` (or a 3.0 document's `x-webhooks`): requests the
+  /// API sends, imported as requests to send to your own receiver at
+  /// {{webhookUrl}}, with their example bodies. They never inherit the
+  /// collection's auth: that is the API's credential, not the receiver's.
+  void _webhooks() {
+    if (v2) return;
+    final hooks = _map(doc['webhooks'] ?? doc['x-webhooks']);
+    hooks.forEach((name, rawItem) {
+      if ('$name'.startsWith('x-')) return;
+      final item = _deref(rawItem);
+      if (item == null) return;
+      final ops = [
+        for (final e in item.entries)
+          if (_methods.contains('${e.key}'.toLowerCase()) && e.value is Map)
+            ('${e.key}'.toLowerCase(), e.value as Map),
+      ];
+      for (final (method, op) in ops) {
+        final m = _webhook('$name', method, item, op, several: ops.length > 1);
+        col.requests.add(m);
+        requests++;
+        webhooks++;
+      }
+    });
+    if (webhooks == 0) return;
+    folderNames.add(webhooksFolder);
+    col.folders.putIfAbsent(
+      webhooksFolder,
+      () => FolderMeta(
+        description:
+            'Requests the API sends to your webhook receiver. Set the '
+            '$webhookUrlVariable variable to where your receiver listens to '
+            'try them.',
+      ),
+    );
+    if (!col.variables.any((v) => v.key == webhookUrlVariable)) {
+      col.variables.add(
+        KV(
+          key: webhookUrlVariable,
+          description: 'Where your webhook receiver listens.',
+        ),
+      );
+    }
+  }
+
+  RequestModel _webhook(
+    String name,
+    String method,
+    Map item,
+    Map op, {
+    required bool several,
+  }) {
+    final summary = _text(op['summary']);
+    final opId = _text(op['operationId']);
+    final title = summary.isNotEmpty
+        ? summary
+        : (opId.isNotEmpty ? opId : name);
+    final m = RequestModel(
+      name: several && summary.isEmpty
+          ? '$title (${method.toUpperCase()})'
+          : title,
+      method: method.toUpperCase(),
+      description: _text(op['description']),
+      url: '{{$webhookUrlVariable}}',
+      folder: webhooksFolder,
+      auth: AuthConfig(type: AuthType.none),
+    );
+    _applyParameters(m, _parameters(item, op));
+    _bodyV3(m, op);
+    _responses(m, op);
+    return m;
   }
 
   // -- $ref --
@@ -964,10 +1053,15 @@ class _Importer {
     _properties(schema).forEach((name, prop) {
       final s = _schemaOf(prop);
       final items = _schemaOf(s['items']);
+      // 3.0 marks a file part `format: binary`, 3.1 gives it a
+      // `contentMediaType` (with a `contentEncoding` it is sent as text).
+      bool binary(Map x) =>
+          x['format'] == 'binary' ||
+          (x['contentMediaType'] != null && x['contentEncoding'] == null);
       final isFile =
           s['type'] == 'file' ||
-          (s['type'] == 'string' && s['format'] == 'binary') ||
-          (s['type'] == 'array' && items['format'] == 'binary');
+          (s['type'] == 'string' && binary(s)) ||
+          (s['type'] == 'array' && binary(items));
       Object? value = example is Map && example.containsKey(name)
           ? example[name]
           : requestSampler.sample(prop);
