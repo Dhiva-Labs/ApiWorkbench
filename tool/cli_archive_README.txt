@@ -1,0 +1,22 @@
+ApiWorkbench command-line runner @VERSION@ (@PLATFORM@)
+
+apiworkbench-cli runs an ApiWorkbench workspace export or a Postman
+collection without the app, for CI. Options follow Newman.
+
+Install
+  Put the bin folder of this archive on your PATH, or call the program by its
+  path. Keep bin and lib together: the program loads its native library from
+  ../lib next to itself. The folder can be anywhere.
+
+Use
+  apiworkbench-cli run collection.json -e env.json -r cli,junit \
+    --reporter-junit-export results.xml
+
+  apiworkbench-cli --help
+  apiworkbench-cli run --help
+
+Exit codes: 0 all checks passed, 1 a check failed, 2 wrong arguments.
+
+Docs:    https://github.com/Dhiva-Labs/ApiWorkbench#command-line-runner
+CI use:  https://github.com/Dhiva-Labs/ApiWorkbench/tree/main/docs/ci
+Licence: see LICENSE (MIT)

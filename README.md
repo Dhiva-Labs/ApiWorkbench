@@ -266,6 +266,25 @@ folder and removable media only) and the Flatpak
 read your home folder but not write to it, so export reports to a path under
 `~/.var/app/com.dhivalabs.api_workbench/`).
 
+### Install the CLI alone
+
+CI does not need the app. Three ways to get just `apiworkbench-cli`, all from
+the same release:
+
+- **Archive**: `apiworkbench-cli-<version>-linux-x64.tar.gz`, `-linux-arm64.tar.gz`,
+  `-windows-x64.zip` or `-windows-arm64.zip` on the
+  [releases page](https://github.com/Dhiva-Labs/ApiWorkbench/releases), with a
+  `.sha256` file each and one `SHA256SUMS`. Unpack it anywhere and put `bin/`
+  on your `PATH`. There is no macOS build.
+- **Docker**: `docker run --rm -v "$PWD:/work" ghcr.io/dhiva-labs/apiworkbench-cli:<version> run collection.json`
+  (amd64 and arm64; tags `<version>`, `<major>.<minor>`, `latest`).
+- **GitHub Action**: `uses: Dhiva-Labs/apiworkbench-action@v1` installs the
+  right archive, checks its sha256 and writes a job summary from the JSON
+  report ([repository](https://github.com/Dhiva-Labs/apiworkbench-action)).
+
+Ready-to-copy pipelines for GitHub Actions, GitLab CI, Jenkins, Azure
+Pipelines and CircleCI, with JUnit results, are in [docs/ci](docs/ci/README.md).
+
 ## Run
 
 ```sh
