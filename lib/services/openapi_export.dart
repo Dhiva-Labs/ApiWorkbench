@@ -3,7 +3,28 @@ import 'dart:convert';
 import '../models/models.dart';
 import 'http_reason.dart';
 
-/// [c] as an OpenAPI 3.0 document: JSON, or YAML when [yaml] (issue #30).
+/// Which OpenAPI version an export writes.
+enum OpenApiVersion {
+  /// 3.0.3: the most widely supported.
+  v30('3.0.3', 'OpenAPI 3.0'),
+
+  /// 3.1.0: schemas are JSON Schema 2020-12 (`type: [string, "null"]`
+  /// instead of `nullable`, `examples` arrays) and webhooks have their own
+  /// section.
+  v31('3.1.0', 'OpenAPI 3.1');
+
+  const OpenApiVersion(this.number, this.label);
+
+  final String number;
+  final String label;
+}
+
+/// The JSON Schema dialect a 3.1 export declares: the OpenAPI base
+/// vocabulary on top of 2020-12.
+const openApi31Dialect = 'https://spec.openapis.org/oas/3.1/dialect/base';
+
+/// [c] as an OpenAPI 3.0 or 3.1 ([version]) document: JSON, or YAML when
+/// [yaml] (issue #30, #84).
 ///
 /// What carries over:
 /// - `info` from the collection, `servers` from its `baseUrl` variable (or the
@@ -16,19 +37,35 @@ import 'http_reason.dart';
 ///   with an operation-level `security` where a request differs from the
 ///   collection.
 ///
+/// - Requests sent to `{{webhookUrl}}` (how webhooks are imported) as
+///   `webhooks` in 3.1, or `x-webhooks` in 3.0, which has no such section.
+///
 /// Requests that share a method and path become one operation, whose
 /// responses collect all their examples. Streaming requests (WebSocket, MQTT,
 /// gRPC, ...) have no place in OpenAPI and are skipped.
-String buildOpenApiDocument(CollectionModel c, {bool yaml = false}) {
-  final doc = openApiDocumentMap(c);
+String buildOpenApiDocument(
+  CollectionModel c, {
+  bool yaml = false,
+  OpenApiVersion version = OpenApiVersion.v30,
+}) {
+  final doc = openApiDocumentMap(c, version: version);
   return yaml
       ? emitYaml(doc)
       : '${const JsonEncoder.withIndent('  ').convert(doc)}\n';
 }
 
 /// The document [buildOpenApiDocument] writes, as plain maps and lists.
-Map<String, dynamic> openApiDocumentMap(CollectionModel c) =>
-    _Exporter(c).build();
+Map<String, dynamic> openApiDocumentMap(
+  CollectionModel c, {
+  OpenApiVersion version = OpenApiVersion.v30,
+}) => _Exporter(c, version == OpenApiVersion.v31).build();
+
+/// Whether [r] is sent to the `{{webhookUrl}}` variable, the way webhooks
+/// are imported.
+bool isWebhookRequest(RequestModel r) {
+  final m = RegExp(r'^\{\{\s*([^{}]+?)\s*\}\}').firstMatch(r.url.trim());
+  return m != null && _normName(m.group(1)!) == 'webhookurl';
+}
 
 // ---- document ---------------------------------------------------------------
 
@@ -64,7 +101,7 @@ String _normName(String s) =>
     s.toLowerCase().replaceAll(RegExp(r'[_\-\s]'), '');
 
 class _Exporter {
-  _Exporter(this.c) {
+  _Exporter(this.c, this.v31) {
     final base = c.variables
         .where((v) => v.key.isNotEmpty && _normName(v.key) == 'baseurl')
         .firstOrNull;
@@ -77,10 +114,12 @@ class _Exporter {
   }
 
   final CollectionModel c;
+  final bool v31;
   String baseValue = '';
   String serverUrl = '';
 
   final paths = <String, Map<String, dynamic>>{};
+  final webhooks = <String, Map<String, dynamic>>{};
   final tags = <String, Map<String, dynamic>>{};
   final schemes = <String, Map<String, dynamic>>{};
   final _usedIds = <String>{};
@@ -90,19 +129,25 @@ class _Exporter {
     // Register the collection's scheme first so it leads the list.
     final globalReq = _requirement(_collectionAuth());
     for (final r in c.requests) {
-      if (r.kind == RequestKind.http) _operation(r, globalReq);
+      if (r.kind != RequestKind.http) continue;
+      if (isWebhookRequest(r)) {
+        _webhook(r, globalReq);
+      } else {
+        _operation(r, globalReq);
+      }
     }
     for (final acc in _accs.values) {
-      acc.finish();
+      acc.finish(v31);
     }
 
     return {
-      'openapi': '3.0.3',
+      'openapi': v31 ? OpenApiVersion.v31.number : OpenApiVersion.v30.number,
       'info': {
         'title': c.name.isEmpty ? 'API' : c.name,
         if (c.description.isNotEmpty) 'description': c.description,
         'version': '1.0.0',
       },
+      if (v31) 'jsonSchemaDialect': openApi31Dialect,
       if (serverUrl.isNotEmpty)
         'servers': [
           {'url': serverUrl},
@@ -113,6 +158,7 @@ class _Exporter {
         ],
       if (tags.isNotEmpty) 'tags': tags.values.toList(),
       'paths': paths,
+      if (webhooks.isNotEmpty) v31 ? 'webhooks' : 'x-webhooks': webhooks,
       if (schemes.isNotEmpty) 'components': {'securitySchemes': schemes},
     };
   }
@@ -222,17 +268,37 @@ class _Exporter {
       });
     }
 
+    item[key] = {
+      if (tag.isNotEmpty) 'tags': [tag],
+      ..._operationBody(r, method, path, names, target.query, global, acc),
+      if (target.origin != null)
+        'servers': [
+          {'url': target.origin},
+        ],
+    };
+    acc.add(r.examples);
+  }
+
+  /// What an operation and a webhook share: summary, description, id,
+  /// parameters, body, responses and security.
+  Map<String, dynamic> _operationBody(
+    RequestModel r,
+    String method,
+    String idHint,
+    List<String> pathNames,
+    List<KV> urlQuery,
+    _Requirement? global,
+    _Responses acc,
+  ) {
     final req = _requirement(_effectiveAuth(r));
-    final params = _parameters(r, names, target.query);
+    final params = _parameters(r, pathNames, urlQuery);
     final body = (method == 'get' || method == 'head' || method == 'options')
         ? null
         : _requestBody(r);
-
-    item[key] = {
-      if (tag.isNotEmpty) 'tags': [tag],
+    return {
       'summary': r.name,
       if (r.description.isNotEmpty) 'description': r.description,
-      'operationId': _operationId(r, method, path),
+      'operationId': _operationId(r, method, idHint),
       if (params.isNotEmpty) 'parameters': params,
       'requestBody': ?body,
       'responses': acc.responses,
@@ -242,12 +308,49 @@ class _Exporter {
             : [
                 {req.name: req.scopes},
               ],
-      if (target.origin != null)
-        'servers': [
-          {'url': target.origin},
-        ],
     };
+  }
+
+  /// A request to `{{webhookUrl}}`: one webhook, named after the request.
+  /// Webhooks have no path, so anything after the variable is dropped.
+  void _webhook(RequestModel r, _Requirement? global) {
+    final method = r.method.toLowerCase();
+    final key = _oasMethods.contains(method) ? method : 'x-$method';
+    final name = _webhookName(r);
+    final item = webhooks.putIfAbsent(name, () => {});
+    final acc = _accs.putIfAbsent('webhook $name $key', () => _Responses());
+    if (item.containsKey(key)) {
+      acc.add(r.examples);
+      return;
+    }
+    final target = _split(r.url);
+    item[key] = _operationBody(
+      r,
+      method,
+      name,
+      const [],
+      target.query,
+      global,
+      acc,
+    );
     acc.add(r.examples);
+  }
+
+  /// The webhook's key: the request name in camelCase, without the
+  /// ` (POST)` an import adds when one webhook has several methods.
+  String _webhookName(RequestModel r) {
+    var name = r.name.trim();
+    final suffix = ' (${r.method.toUpperCase()})';
+    if (name.endsWith(suffix)) {
+      name = name.substring(0, name.length - suffix.length);
+    }
+    final words = RegExp(
+      r'[A-Za-z0-9]+',
+    ).allMatches(name).map((m) => m.group(0)!).toList();
+    if (words.isEmpty) return 'webhook';
+    return words.first[0].toLowerCase() +
+        words.first.substring(1) +
+        words.skip(1).map((w) => w[0].toUpperCase() + w.substring(1)).join();
   }
 
   String _operationId(RequestModel r, String method, String path) {
@@ -400,7 +503,7 @@ class _Exporter {
         try {
           final value = jsonDecode(text);
           return media(key, {
-            'schema': schemaFromValue(value),
+            'schema': schemaFromValue(value, v31: v31),
             'example': value,
           });
         } on FormatException {
@@ -450,10 +553,11 @@ class _Exporter {
         for (final f in r.formFields) {
           if (f.key.isEmpty) continue;
           props[f.key] = f.isFile
-              ? {'type': 'string', 'format': 'binary'}
+              ? _binarySchema()
               : {
                   ..._schemaFor(f.value),
-                  if (f.value.isNotEmpty) 'example': _exampleFor(f.value),
+                  if (f.value.isNotEmpty)
+                    ..._schemaExample(_exampleFor(f.value)),
                   if (f.description.isNotEmpty) 'description': f.description,
                 };
         }
@@ -467,11 +571,26 @@ class _Exporter {
           },
         );
       case BodyType.binary:
+        // 3.1 describes raw bytes by the media type alone.
         return media('application/octet-stream', {
-          'schema': {'type': 'string', 'format': 'binary'},
+          if (!v31) 'schema': _binarySchema(),
         });
     }
   }
+
+  /// A file: `format: binary` in 3.0, `contentMediaType` in 3.1.
+  Map<String, dynamic> _binarySchema() => v31
+      ? {'type': 'string', 'contentMediaType': 'application/octet-stream'}
+      : {'type': 'string', 'format': 'binary'};
+
+  /// An example inside a schema: `example` in 3.0, an `examples` array in
+  /// 3.1, where `example` is deprecated. (Parameters and media types keep
+  /// `example` in both.)
+  Map<String, dynamic> _schemaExample(Object? value) => v31
+      ? {
+          'examples': [value],
+        }
+      : {'example': value};
 
   static String? _headerContentType(RequestModel r) {
     for (final h in r.headers) {
@@ -622,14 +741,14 @@ class _Responses {
     }
   }
 
-  void finish() {
+  void finish(bool v31) {
     if (_byStatus.isEmpty) {
       responses['200'] = {'description': 'OK'};
       return;
     }
     final codes = _byStatus.keys.toList()..sort();
     for (final code in codes) {
-      responses['$code'] = _byStatus[code]!.toJson();
+      responses['$code'] = _byStatus[code]!.toJson(v31);
     }
   }
 }
@@ -688,7 +807,7 @@ class _Status {
     }
   }
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson(bool v31) => {
     'description': description,
     if (headers.isNotEmpty) 'headers': headers,
     if (media.isNotEmpty)
@@ -696,7 +815,9 @@ class _Status {
         for (final m in media.entries)
           m.key: {
             if (m.key.contains('json') && m.value.first.$2 is! String)
-              'schema': schemaFromValue(m.value.first.$2),
+              'schema': schemaFromValues([
+                for (final (_, v) in m.value) v,
+              ], v31: v31),
             if (m.value.length == 1)
               'example': m.value.first.$2
             else
@@ -720,29 +841,106 @@ class _Status {
 }
 
 /// A JSON Schema describing [v], for documentation next to its example.
-Map<String, dynamic> schemaFromValue(Object? v, [int depth = 0]) {
-  if (depth > 8) return {};
-  return switch (v) {
-    Map() => {
-      'type': 'object',
-      if (v.isNotEmpty)
+/// Array items are described from all of them (up to 50), so a value that
+/// is sometimes null is marked so: `nullable: true` in 3.0, a `"null"` in
+/// the `type` list in 3.1 ([v31]).
+Map<String, dynamic> schemaFromValue(Object? v, {bool v31 = false}) =>
+    _Shape.of(v, 0).toSchema(v31);
+
+/// [schemaFromValue] for several values of the same thing (the examples of
+/// one response), merged.
+Map<String, dynamic> schemaFromValues(List<Object?> vs, {bool v31 = false}) {
+  final shape = _Shape();
+  for (final v in vs.take(50)) {
+    shape.merge(_Shape.of(v, 0));
+  }
+  return shape.toSchema(v31);
+}
+
+/// The shape of one or more sample values: the JSON types seen, and for
+/// objects and arrays, the shapes of their members.
+class _Shape {
+  final types = <String>{};
+  Map<String, _Shape>? properties;
+  _Shape? items;
+
+  static const _maxDepth = 8;
+
+  static _Shape of(Object? v, int depth) {
+    final s = _Shape();
+    switch (v) {
+      case Map():
+        s.types.add('object');
+        if (depth >= _maxDepth) break;
+        s.properties = {
+          for (final e in v.entries) '${e.key}': _Shape.of(e.value, depth + 1),
+        };
+      case List():
+        s.types.add('array');
+        if (depth >= _maxDepth) break;
+        final items = _Shape();
+        for (final x in v.take(50)) {
+          items.merge(_Shape.of(x, depth + 1));
+        }
+        s.items = items;
+      case String():
+        s.types.add('string');
+      case int():
+        s.types.add('integer');
+      case num():
+        s.types.add('number');
+      case bool():
+        s.types.add('boolean');
+      case null:
+        s.types.add('null');
+    }
+    return s;
+  }
+
+  void merge(_Shape o) {
+    types.addAll(o.types);
+    if (types.contains('number')) types.remove('integer');
+    if (o.properties != null) {
+      final mine = properties ??= {};
+      o.properties!.forEach((k, v) {
+        (mine[k] ??= _Shape()).merge(v);
+      });
+    }
+    if (o.items != null) (items ??= _Shape()).merge(o.items!);
+  }
+
+  Map<String, dynamic> toSchema(bool v31) {
+    final nullable = types.contains('null');
+    final kinds = types.where((t) => t != 'null').toList();
+    Map<String, dynamic> one(String t) => {
+      'type': t,
+      if (t == 'object' && (properties?.isNotEmpty ?? false))
         'properties': {
-          for (final e in v.entries)
-            '${e.key}': schemaFromValue(e.value, depth + 1),
+          for (final e in properties!.entries) e.key: e.value.toSchema(v31),
         },
-    },
-    List() => {
-      'type': 'array',
-      'items': v.isEmpty
-          ? <String, dynamic>{}
-          : schemaFromValue(v.first, depth + 1),
-    },
-    String() => {'type': 'string'},
-    int() => {'type': 'integer'},
-    num() => {'type': 'number'},
-    bool() => {'type': 'boolean'},
-    _ => {'nullable': true},
-  };
+      if (t == 'array') 'items': items?.toSchema(v31) ?? <String, dynamic>{},
+    };
+    if (kinds.isEmpty) {
+      if (!nullable) return {}; // an empty array's items: anything
+      return v31 ? {'type': 'null'} : {'nullable': true};
+    }
+    if (v31) {
+      final base = kinds.length == 1
+          ? one(kinds.single)
+          : {for (final t in kinds) ...one(t), 'type': kinds};
+      if (nullable) {
+        base['type'] = [...kinds, 'null'];
+      }
+      return base;
+    }
+    if (kinds.length == 1) {
+      return {...one(kinds.single), if (nullable) 'nullable': true};
+    }
+    return {
+      'anyOf': [for (final t in kinds) one(t)],
+      if (nullable) 'nullable': true,
+    };
+  }
 }
 
 // ---- YAML -------------------------------------------------------------------
