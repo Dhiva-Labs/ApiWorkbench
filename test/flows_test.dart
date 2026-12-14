@@ -14,6 +14,7 @@ import 'package:api_workbench/services/workspace.dart';
 import 'package:api_workbench/services/runner.dart';
 import 'package:api_workbench/services/scripting/engine_factory.dart';
 import 'package:api_workbench/services/scripting/script_engine.dart';
+import 'package:api_workbench/services/scripting/script_trust.dart';
 import 'package:api_workbench/services/var_scopes.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grpc/grpc.dart' show Server;
@@ -802,6 +803,58 @@ pm.test('welcome first', () => pm.expect(pm.messages[0].json().type).to.equal('w
       ).execute(own, ExecContext(scopes: VarScopes(), record: false));
       expect(r2.scriptTests, isEmpty);
       expect(r2.logs.single.message, contains('have not been allowed'));
+    });
+
+    test('collection and folder scripts do not run for flows', () async {
+      // A collection-level HTTP test would fail every streaming request;
+      // only the request's own scripts run, as in Postman.
+      final col = CollectionModel(
+        name: 'Shop',
+        testScript:
+            "pm.test('status 200', () => pm.response.to.have.status(200));",
+        preRequestScript: "pm.variables.set('greeting', 'from collection');",
+        folders: {
+          'Live': FolderMeta(
+            preRequestScript: "pm.variables.set('greeting', 'from folder');",
+            testScript: "pm.test('folder test', () => {});",
+          ),
+        },
+      );
+      final req = scripted()..folder = 'Live';
+      final r = await RequestExecutor(http, engine: engine).execute(
+        req,
+        ExecContext(scopes: VarScopes(), collection: col, record: false),
+      );
+      expect(r.pass, isTrue, reason: '${r.scriptTests.map((t) => t.name)}');
+      expect(r.scriptTests.map((t) => t.name), [
+        'saw the echo',
+        'welcome first',
+      ]);
+      // The request's own pre-request script set the value it sent.
+      expect(ws.received, contains('echo:hello'));
+
+      final chain = scriptChain(req, col, ScriptPhase.test);
+      expect(chain.map((s) => s.origin), ['Request ${req.name}']);
+      final httpChain = scriptChain(
+        RequestModel(name: 'H', folder: 'Live'),
+        col,
+        ScriptPhase.test,
+      );
+      expect(httpChain.map((s) => s.origin), [
+        'Collection Shop',
+        'Folder Live',
+      ]);
+    });
+
+    test('consent is only asked for a flow\'s own scripts', () {
+      final col = CollectionModel(
+        name: 'Imported',
+        testScript: "pm.test('t', () => {});",
+      )..untrusted = true;
+      final bare = flowRequest(RequestKind.websocket, ws.url, []);
+      expect(needsScriptConsent(col, [bare]), isFalse);
+      expect(needsScriptConsent(col, [RequestModel(url: 'http://x')]), isTrue);
+      expect(needsScriptConsent(col, [scripted()]), isTrue);
     });
 
     test('no test script runs when the connection failed', () async {

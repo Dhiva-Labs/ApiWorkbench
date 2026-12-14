@@ -254,6 +254,27 @@ pm.test('three ticks', () => {
     expect(page, contains('pass Step 2: Send'));
   });
 
+  test('collection scripts written for HTTP leave flows alone', () async {
+    final col = CollectionModel(
+      name: 'Shared tests',
+      testScript:
+          "pm.test('status is 200', () => pm.response.to.have.status(200));",
+      requests: [
+        flow('Ticker', RequestKind.websocket, ws.url, [
+          FlowStep(kind: FlowStepKind.send, text: 'ping'),
+          expectMsg(FlowMatch.equals, value: 'pong'),
+        ]),
+      ],
+    );
+    final r = await cli([
+      'run',
+      workspace([col]),
+    ], engine: createScriptEngine);
+    expect(r.code, 0, reason: r.out);
+    expect(r.out, isNot(contains('status is 200')));
+    expect(r.out, contains('✓ Step 2: Expect message equal to "pong"'));
+  });
+
   test('a failed step fails the run; --bail stops there', () async {
     final col = CollectionModel(
       name: 'Bad',

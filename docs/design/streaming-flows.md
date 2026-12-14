@@ -130,11 +130,20 @@ opened. For gRPC the saved message is sent, and the call must end with OK
 
 ## Scripts
 
-- The pre-request script chain (collection, folders, request) runs before
-  connecting. It can set variables and change the URL and headers, as for
-  HTTP. `pm.execution.skipRequest()` skips the request.
-- The test script chain runs after the flow, if the connection opened. It
-  gets `pm.messages`: one entry for every message sent and received, in order,
+- **Only the request's own scripts run** (its Scripts tab). Collection and
+  folder scripts are for HTTP requests and do not run for WebSocket, SSE or
+  gRPC requests. Postman does not run them for its WebSocket and gRPC
+  requests either. Running them would break existing collections: a
+  collection-level HTTP test such as `pm.response.to.have.status(200)`
+  would start failing every streaming request in the runner and the CLI,
+  where these requests were skipped before. `collectionScriptsApply`
+  (`script_trust.dart`) decides this. `scriptChain` (`executor.dart`) and
+  the consent question (`requestHasScripts`) both use it.
+- The request's pre-request script runs before connecting. It can set
+  variables and change the URL and headers, as for HTTP.
+  `pm.execution.skipRequest()` skips the request.
+- The request's test script runs after the flow, if the connection opened.
+  It gets `pm.messages`: one entry for every message sent and received, in order,
   each `{direction: 'sent' | 'received', data, event, binary, time,
   json()}`. `event` is the SSE event name (undefined elsewhere). `binary`
   marks a binary WebSocket frame, whose `data` is base64. `time` is a
@@ -143,16 +152,13 @@ opened. For gRPC the saved message is sent, and the call must end with OK
   "pm.response is not available for WebSocket requests: read pm.messages
   instead" (with the right kind). Inside `pm.test` this fails only that test.
   It is not a crash.
-- **Collection and folder scripts now run for these requests too.** Before
-  1.6 the requests never ran, so the scripts never ran for them either. A
-  collection test script written for HTTP, such as
-  `pm.response.to.have.status(200)`, now fails a WebSocket request with the
-  message above. Guard shared scripts with `if (pm.messages) { ... }`.
-  `pm.messages` exists only in test scripts of streaming requests.
 - Trust is unchanged. Scripts of an imported collection that were never
-  allowed do not run until the user allows them. The runner asks once per run
-  and Run flow asks before it starts (`AppState.allowImportedScripts`). The
-  executor also refuses blocked scripts on its own, as for HTTP.
+  allowed do not run until the user allows them, and that includes a
+  streaming request's own scripts. The runner asks once per run and Run
+  flow asks before it starts (`AppState.allowImportedScripts`). The executor
+  also refuses blocked scripts on its own, as for HTTP. A streaming request
+  without scripts of its own needs no consent, even in a collection that
+  has collection scripts.
 
 ## Where flows run
 
@@ -271,7 +277,10 @@ message=...>`.
   status to wait for. A unary or client-streaming call is always waited for
   and must end with OK.
 - The protocol views get a Scripts tab. The issue did not ask for it, but
-  without it the scripts that now run could not be edited in the app.
+  without it the request scripts that now run could not be edited in the
+  app.
+- Collection and folder scripts do not run for these requests (see
+  Scripts). The issue did not say either way.
 
 ## Extension points
 

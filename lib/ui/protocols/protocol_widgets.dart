@@ -785,7 +785,8 @@ String flowTabLabel(RequestModel r) {
 const scriptsTabHelp =
     'JavaScript run around a flow: the pre-request script before connecting '
     '(it can set variables), the test script after the flow, with '
-    'pm.messages and pm.test. pm.response does not exist here.';
+    'pm.messages and pm.test. pm.response does not exist here. Only these '
+    'scripts run: collection and folder scripts are for HTTP requests.';
 
 const scriptsTabExample =
     "pm.test('got 3 ticks', () => pm.expect(pm.messages.length).to.be.above(3));";

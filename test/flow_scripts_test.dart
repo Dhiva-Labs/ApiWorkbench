@@ -97,7 +97,7 @@ pm.collectionVariables.set('token', pm.messages[1].json().token);
     expect(bare.error, contains('pm.response is not available'));
   });
 
-  test('shared scripts can tell streaming requests apart', () async {
+  test('a script can tell a streaming request apart', () async {
     final out = await runScript('''
 pm.test('guard', () => {
   if (pm.messages) pm.expect(pm.messages.length).to.be.above(0);

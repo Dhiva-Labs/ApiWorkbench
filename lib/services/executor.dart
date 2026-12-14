@@ -442,7 +442,8 @@ extension on RequestExecutor {
 }
 
 /// Scripts for [phase] in Postman's order: collection, folders from the
-/// root down, then the request.
+/// root down, then the request. WebSocket, SSE and gRPC requests get only
+/// their own (see [collectionScriptsApply]).
 List<ScriptSource> scriptChain(
   RequestModel r,
   CollectionModel? c,
@@ -455,7 +456,7 @@ List<ScriptSource> scriptChain(
     if (code.trim().isNotEmpty) out.add(ScriptSource(code, origin));
   }
 
-  if (c != null) {
+  if (c != null && collectionScriptsApply(r)) {
     add(pick(c.preRequestScript, c.testScript), 'Collection ${c.name}');
     for (final path in CollectionModel.folderChain(r.folder)) {
       final f = c.folders[path];
