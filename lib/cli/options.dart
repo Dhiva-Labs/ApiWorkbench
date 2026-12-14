@@ -1,12 +1,18 @@
 import 'package:args/args.dart';
 
+import '../services/collection_docs.dart'
+    show allDocLanguages, defaultDocLanguages;
+
 import 'errors.dart';
 import 'version.dart';
 
 export 'errors.dart' show UsageError;
 
 /// Names of the reporters `-r` accepts.
-const reporterNames = ['cli', 'json', 'junit', 'html'];
+const reporterNames = ['cli', 'json', 'junit', 'html', 'summary'];
+
+/// Output formats of `docs`.
+const docsFormats = ['site', 'zip', 'html', 'markdown'];
 
 /// Everything `apiworkbench-cli run` was asked to do.
 class RunOptions {
@@ -67,6 +73,40 @@ class RunOptions {
   final bool verbose;
 }
 
+/// Everything `apiworkbench-cli docs` was asked to do.
+class DocsOptions {
+  DocsOptions({
+    required this.file,
+    this.collection,
+    this.environment,
+    this.globals,
+    this.format = 'site',
+    this.output,
+    this.languages,
+    this.title,
+  });
+
+  /// Workspace export, Postman collection, or OpenAPI/Swagger file.
+  final String file;
+  final String? collection;
+
+  /// Environment file or name: only its variable names are documented.
+  final String? environment;
+
+  /// Globals file: read only to find secret values to mask.
+  final String? globals;
+
+  /// One of [docsFormats].
+  final String format;
+
+  /// Folder (site) or file (zip, html, markdown); null for a default name.
+  final String? output;
+
+  /// Code sample generator ids; null for the default six.
+  final List<String>? languages;
+  final String? title;
+}
+
 /// What the command line asked for, before any file is read.
 sealed class Command {
   const Command();
@@ -84,6 +124,11 @@ class ShowVersion extends Command {
 class Run extends Command {
   const Run(this.options);
   final RunOptions options;
+}
+
+class Docs extends Command {
+  const Docs(this.options);
+  final DocsOptions options;
 }
 
 ArgParser _runParser() => ArgParser(usageLineLength: 88)
@@ -202,6 +247,14 @@ ArgParser _runParser() => ArgParser(usageLineLength: 88)
     valueHelp: 'file',
     help: 'Where the html reporter writes (implies -r html).',
   )
+  ..addOption(
+    'reporter-summary-export',
+    valueHelp: 'file',
+    help:
+        'Where the summary reporter writes a Markdown job summary (implies '
+        '-r summary). Without it the summary is appended to the file named '
+        'by \$GITHUB_STEP_SUMMARY.',
+  )
   ..addFlag(
     'color',
     defaultsTo: true,
@@ -214,24 +267,100 @@ ArgParser _runParser() => ArgParser(usageLineLength: 88)
   )
   ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
+ArgParser _docsParser() => ArgParser(usageLineLength: 88)
+  ..addOption(
+    'format',
+    abbr: 'f',
+    valueHelp: docsFormats.join('|'),
+    help:
+        'site: a folder of linked pages; zip: that site in one .zip; html or '
+        'markdown: one document.',
+    allowed: docsFormats,
+    defaultsTo: 'site',
+  )
+  ..addOption(
+    'output',
+    abbr: 'o',
+    valueHelp: 'path',
+    help:
+        'A folder for site, a file for the other formats (default: a name '
+        'made from the collection, in the current folder).',
+  )
+  ..addOption(
+    'languages',
+    abbr: 'l',
+    valueHelp: 'list|all|none',
+    help:
+        'Code samples to include: generator ids separated by commas, "all" '
+        'or "none" (default: ${defaultDocLanguages.join(',')}).',
+  )
+  ..addOption(
+    'title',
+    valueHelp: 'text',
+    help: 'Title of the documentation (default: the collection name).',
+  )
+  ..addOption(
+    'collection',
+    valueHelp: 'name',
+    help: 'Which collection to document when the file has several.',
+  )
+  ..addOption(
+    'environment',
+    abbr: 'e',
+    valueHelp: 'file',
+    help:
+        'Environment whose variable names are listed (a file, or a name '
+        'inside the input). Its values are never written.',
+  )
+  ..addOption(
+    'globals',
+    abbr: 'g',
+    valueHelp: 'file',
+    help: 'Globals file, read only to find secret values to mask.',
+  )
+  ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
+
 ArgParser _parser() => ArgParser(usageLineLength: 88)
   ..addFlag('version', negatable: false, help: 'Print the version.')
   ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.')
-  ..addCommand('run', _runParser());
+  ..addCommand('run', _runParser())
+  ..addCommand('docs', _docsParser());
 
-/// The text of `--help`.
-String usageText() {
+const _exitCodes = '''
+Exit codes:
+  0  every request and test passed
+  1  a request or test failed
+  2  wrong arguments, or a file that cannot be read''';
+
+/// The text of `--help`: the commands, then each command's options.
+String usageText() =>
+    '''
+$cliName $cliVersion
+Run, document and report on ApiWorkbench and Postman collections and OpenAPI
+files from the command line.
+
+Commands:
+  run    Run a collection (or an OpenAPI file's example requests).
+  docs   Write documentation for a collection or an OpenAPI file.
+
+Run "$cliName <command> --help" for one command.
+
+${runUsageText()}
+${docsUsageText()}''';
+
+/// The text of `run --help`.
+String runUsageText() {
   final run = _runParser();
   return '''
-$cliName $cliVersion
-Run an ApiWorkbench or Postman collection from the command line.
-
 Usage:
   $cliName run <file> [options]
   $cliName --version
 
-<file> is an ApiWorkbench workspace export, or a Postman collection,
-environment or data export.
+<file> is an ApiWorkbench workspace export, a Postman collection,
+environment or data export, or an OpenAPI 3 / Swagger 2 file (JSON or YAML).
+For an OpenAPI file the requests come from the spec's examples; set
+{{baseUrl}} and other variables with --env-var. Its tags are folders for
+--folder.
 
 Options of "run":
 ${run.usage}
@@ -241,15 +370,49 @@ Scripts:
   app asks before it first runs scripts from an imported collection; here
   you choose the file yourself.)
 
-Exit codes:
-  0  every request and test passed
-  1  a request or test failed
-  2  wrong arguments, or a file that cannot be read
+Summary:
+  -r summary writes a Markdown job summary (totals, failed checks, duration).
+  With no --reporter-summary-export it is appended to the file named by the
+  GITHUB_STEP_SUMMARY environment variable, which GitHub Actions shows on the
+  run page.
+
+$_exitCodes
 
 Examples:
   $cliName run shop.json -e staging.json -d users.csv
   $cliName run workspace.json --collection "Shop API" --folder Orders --bail
   $cliName run shop.json -r cli,junit --reporter-junit-export results.xml
+  $cliName run shop.json -r cli,summary
+  $cliName run petstore.yaml --env-var baseUrl=http://localhost:8080
+''';
+}
+
+/// The text of `docs --help`.
+String docsUsageText() {
+  final docs = _docsParser();
+  return '''
+Usage:
+  $cliName docs <file> [options]
+
+<file> is an ApiWorkbench workspace export, a Postman collection, or an
+OpenAPI 3 / Swagger 2 file (JSON or YAML).
+
+Options of "docs":
+${docs.usage}
+
+Secret variables of the environment, globals and collection are masked in
+the output, as in the app. Nothing is written outside the --output path.
+
+Exit codes:
+  0  the documentation was written
+  1  the input could not be read or the output could not be written
+  2  wrong arguments
+
+Examples:
+  $cliName docs shop.json -o docs/
+  $cliName docs petstore.yaml -f zip -o petstore-docs.zip
+  $cliName docs shop.json -f markdown --languages curl,python-requests
+  $cliName docs shop.json -f html -e staging.json --languages none
 ''';
 }
 
@@ -270,7 +433,8 @@ Command parseCommandLine(List<String> args) {
     }
     throw UsageError('Missing command. Use: $cliName run <file>');
   }
-  if (cmd['help'] == true) return ShowHelp(usageText());
+  if (cmd.name == 'docs') return _parseDocs(cmd);
+  if (cmd['help'] == true) return ShowHelp(runUsageText());
 
   if (cmd.rest.isEmpty) {
     throw UsageError('Missing the collection file. Use: $cliName run <file>');
@@ -294,7 +458,7 @@ Command parseCommandLine(List<String> args) {
     if (!reporters.contains(name)) reporters.add(name);
   }
   final exports = <String, String>{};
-  for (final name in ['json', 'junit', 'html']) {
+  for (final name in ['json', 'junit', 'html', 'summary']) {
     final path = cmd['reporter-$name-export'] as String?;
     if (path == null) continue;
     if (path.trim().isEmpty) {
@@ -344,6 +508,60 @@ Command parseCommandLine(List<String> args) {
       verbose: cmd['verbose'] == true,
     ),
   );
+}
+
+Command _parseDocs(ArgResults cmd) {
+  if (cmd['help'] == true) return ShowHelp(docsUsageText());
+  if (cmd.rest.isEmpty) {
+    throw UsageError('Missing the file to document. Use: $cliName docs <file>');
+  }
+  if (cmd.rest.length > 1) {
+    throw UsageError(
+      'Expected one file to document, got ${cmd.rest.length}: '
+      '${cmd.rest.join(', ')}.',
+    );
+  }
+  final output = cmd['output'] as String?;
+  if (output != null && output.trim().isEmpty) {
+    throw UsageError('--output needs a path.');
+  }
+  return Docs(
+    DocsOptions(
+      file: cmd.rest.single,
+      collection: cmd['collection'] as String?,
+      environment: cmd['environment'] as String?,
+      globals: cmd['globals'] as String?,
+      format: cmd['format'] as String,
+      output: output,
+      languages: _languages(cmd['languages'] as String?),
+      title: cmd['title'] as String?,
+    ),
+  );
+}
+
+/// `--languages`: "all", "none", or generator ids separated by commas.
+List<String>? _languages(String? raw) {
+  if (raw == null) return null;
+  final text = raw.trim().toLowerCase();
+  if (text == 'all') return allDocLanguages;
+  if (text == 'none') return const [];
+  final ids = [
+    for (final id in raw.split(','))
+      if (id.trim().isNotEmpty) id.trim(),
+  ];
+  if (ids.isEmpty) {
+    throw UsageError('--languages needs ids, "all" or "none".');
+  }
+  final known = allDocLanguages;
+  for (final id in ids) {
+    if (!known.contains(id)) {
+      throw UsageError(
+        'Unknown language "$id". Choose from: ${known.join(', ')}, or use '
+        '"all" or "none".',
+      );
+    }
+  }
+  return ids;
 }
 
 String? _workingDir(String? path) {
