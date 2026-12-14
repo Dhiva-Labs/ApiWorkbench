@@ -12,6 +12,7 @@ import 'collection_settings_dialog.dart';
 import 'examples/examples_ui.dart';
 import 'export_dialog.dart';
 import 'load_test_screen.dart';
+import 'openapi_sync_dialog.dart';
 import 'runner_screen.dart';
 import 'variables_editor.dart';
 import 'version_history_dialog.dart';
@@ -577,6 +578,16 @@ class _SidebarState extends State<Sidebar> {
         'Generate docs…',
         help: 'One HTML or Markdown page documenting every request.',
       ),
+      if (c.openApiSource != null)
+        _item(
+          'sync',
+          Icons.sync,
+          'Sync from spec…',
+          help:
+              'Read the OpenAPI document again, see what changed and update '
+              'the requests. Your edits are kept and nothing is deleted.',
+          example: '2 added, 3 changed, 1 edited here kept',
+        ),
       _item(
         'history',
         Icons.history_toggle_off,
@@ -615,6 +626,7 @@ class _SidebarState extends State<Sidebar> {
       'settings' => showCollectionSettings(context, state, c),
       'export' => showExportDialog(context, collection: c),
       'docs' => exportCollectionDocs(context, state, c),
+      'sync' => showOpenApiSyncDialog(context, state, c),
       'history' => showVersionHistory(context, state, c),
       'rename' => _renameCollectionDialog(state, c),
       'delete' => _confirmDeleteCollection(state, c),

@@ -1,0 +1,244 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Payments (contract checks)", "version": "2024-06-20" },
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+  "servers": [{ "url": "https://api.payments.test/" }],
+  "paths": {
+    "/v1/customers": {
+      "get": {
+        "operationId": "listCustomers",
+        "responses": {
+          "200": {
+            "description": "A list",
+            "headers": {
+              "Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["object", "data", "has_more", "url"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "object": { "const": "list" },
+                    "data": { "type": "array", "items": { "$ref": "#/components/schemas/customer" } },
+                    "has_more": { "type": "boolean" },
+                    "url": { "type": "string", "pattern": "^/v1/customers" }
+                  }
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/customers/{customer}": {
+      "get": {
+        "operationId": "getCustomer",
+        "responses": {
+          "200": {
+            "description": "A customer",
+            "headers": {
+              "Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/customer" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/payment_methods/{id}": {
+      "get": {
+        "responses": {
+          "2XX": {
+            "description": "A payment method",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/payment_method" } }
+            }
+          }
+        }
+      }
+    },
+    "/v1/points": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Tuples and other 2020-12 keywords",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "point": {
+                      "type": "array",
+                      "prefixItems": [{ "type": "number" }, { "type": "number" }],
+                      "items": false
+                    },
+                    "tags": {
+                      "type": "array",
+                      "contains": { "const": "primary" },
+                      "maxContains": 1
+                    },
+                    "labels": {
+                      "type": "object",
+                      "propertyNames": { "pattern": "^[a-z_]+$" },
+                      "patternProperties": { "^x_": { "type": "integer" } }
+                    },
+                    "card": {
+                      "type": "object",
+                      "dependentRequired": { "number": ["exp_month", "exp_year"] }
+                    },
+                    "shipping": {
+                      "type": "object",
+                      "if": { "properties": { "country": { "const": "US" } }, "required": ["country"] },
+                      "then": { "required": ["state"] },
+                      "else": { "not": { "required": ["state"] } }
+                    },
+                    "amount": { "type": "integer", "exclusiveMinimum": 0, "exclusiveMaximum": 1000 },
+                    "ratio": { "type": "number", "multipleOf": 0.25 },
+                    "nothing": { "type": "null" },
+                    "extended": {
+                      "$ref": "#/components/schemas/address",
+                      "required": ["line1"]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "headers": {
+      "RequestId": {
+        "required": true,
+        "schema": { "type": "string", "pattern": "^req_[A-Za-z0-9]+$" }
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "An error",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["error"],
+              "properties": {
+                "error": {
+                  "type": "object",
+                  "required": ["type"],
+                  "properties": {
+                    "type": { "enum": ["api_error", "card_error", "invalid_request_error"] },
+                    "message": { "type": "string" },
+                    "param": { "type": ["string", "null"] }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "customer": {
+        "type": "object",
+        "required": ["id", "object", "created", "livemode"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^cus_[A-Za-z0-9]+$", "maxLength": 255 },
+          "object": { "const": "customer" },
+          "created": { "type": "integer", "format": "unix-time" },
+          "livemode": { "type": "boolean" },
+          "email": { "type": ["string", "null"], "format": "email", "maxLength": 512 },
+          "balance": { "type": "integer" },
+          "currency": { "type": ["string", "null"], "minLength": 3, "maxLength": 3 },
+          "metadata": { "type": "object", "additionalProperties": { "type": "string", "maxLength": 500 } },
+          "address": { "anyOf": [{ "$ref": "#/components/schemas/address" }, { "type": "null" }] },
+          "default_source": {
+            "anyOf": [
+              { "$ref": "#/components/schemas/card" },
+              { "$ref": "#/components/schemas/bank_account" },
+              { "type": "string" },
+              { "type": "null" }
+            ]
+          },
+          "invoice_settings": {
+            "type": "object",
+            "properties": {
+              "custom_fields": {
+                "type": ["array", "null"],
+                "maxItems": 4,
+                "items": { "$ref": "#/components/schemas/custom_field" }
+              }
+            }
+          }
+        }
+      },
+      "address": {
+        "type": "object",
+        "properties": {
+          "line1": { "type": ["string", "null"] },
+          "postal_code": { "type": ["string", "null"] },
+          "country": { "type": ["string", "null"], "pattern": "^[A-Z]{2}$" }
+        }
+      },
+      "custom_field": {
+        "type": "object",
+        "required": ["name", "value"],
+        "properties": {
+          "name": { "type": "string", "maxLength": 40 },
+          "value": { "type": "string", "maxLength": 140 }
+        }
+      },
+      "card": {
+        "type": "object",
+        "required": ["id", "object", "last4"],
+        "properties": {
+          "id": { "type": "string" },
+          "object": { "const": "card" },
+          "last4": { "type": "string", "pattern": "^[0-9]{4}$" },
+          "exp_year": { "type": "integer", "minimum": 2000 }
+        }
+      },
+      "bank_account": {
+        "type": "object",
+        "required": ["id", "object"],
+        "properties": {
+          "id": { "type": "string" },
+          "object": { "const": "bank_account" },
+          "routing_number": { "type": ["string", "null"] }
+        }
+      },
+      "payment_method": {
+        "type": "object",
+        "required": ["id", "type"],
+        "properties": { "id": { "type": "string" }, "type": { "type": "string" } },
+        "oneOf": [
+          { "$ref": "#/components/schemas/pm_card" },
+          { "$ref": "#/components/schemas/pm_sepa" }
+        ],
+        "discriminator": { "propertyName": "type" }
+      },
+      "pm_card": {
+        "type": "object",
+        "required": ["card"],
+        "properties": { "card": { "$ref": "#/components/schemas/card" } }
+      },
+      "pm_sepa": {
+        "type": "object",
+        "required": ["sepa_debit"],
+        "properties": {
+          "sepa_debit": {
+            "type": "object",
+            "required": ["last4"],
+            "properties": { "last4": { "type": "string" } }
+          }
+        }
+      }
+    }
+  }
+}
