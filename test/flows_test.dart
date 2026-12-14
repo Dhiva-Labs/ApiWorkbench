@@ -493,6 +493,34 @@ void main() {
       expect(r.flow!.steps.single.message, contains('not valid JSON'));
     });
 
+    test('cancelFlow stops a wait step at once', () async {
+      final executor = RequestExecutor(http);
+      final clock = Stopwatch()..start();
+      final pending = run(
+        flowRequest(RequestKind.websocket, ws.url, [
+          FlowStep(kind: FlowStepKind.wait, ms: 30000),
+        ]),
+        executor: executor,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      executor.cancelFlow('flow-test', 'Stopped.');
+      final r = await pending;
+      expect(clock.elapsedMilliseconds, lessThan(5000));
+      expect(r.response.error, 'Stopped.');
+      expect(r.flow!.steps.single.message, 'Stopped.');
+    });
+
+    test('an invalid regular expression fails without waiting', () async {
+      final clock = Stopwatch()..start();
+      final r = await run(
+        flowRequest(RequestKind.sse, '${sse.base}/open', [
+          expectMsg(FlowMatch.regex, value: '(oops', timeoutMs: 8000),
+        ]),
+      );
+      expect(clock.elapsedMilliseconds, lessThan(4000));
+      expect(r.flow!.steps.single.message, contains('is not valid'));
+    });
+
     test('cancelFlow stops a running flow', () async {
       final executor = RequestExecutor(http);
       final clock = Stopwatch()..start();

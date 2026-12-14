@@ -6,7 +6,6 @@ import 'console_events.dart';
 import 'flows/flow_engine.dart';
 import 'flows/flow_model.dart';
 import 'flows/flow_transports.dart';
-import 'grpc/grpc_config.dart';
 import 'http_service.dart';
 import 'net_config.dart' show createIoClient;
 import 'protocols/sse_connection.dart';
@@ -342,15 +341,18 @@ extension on RequestExecutor {
         _ => GrpcFlowTransport(
           request: working,
           vars: vars,
-          verify: GrpcConfig.of(working).verify && verify,
+          verifySetting: verify,
           readable: policy == null
               ? null
               : (path) => policy.resolve(path, 'The .proto file'),
         ),
       };
-    } on RequestBuildException catch (e) {
+    } catch (e) {
+      final message = e is RequestBuildException
+          ? e.message
+          : 'The request cannot be run: $e';
       return ExecResult(
-        response: ResponseData(error: e.message, finalUrl: url),
+        response: ResponseData(error: message, finalUrl: url),
         sent: working,
         scriptTests: tests,
         logs: logs,
@@ -360,7 +362,7 @@ extension on RequestExecutor {
           opened: false,
           steps: const [],
           transcript: const [],
-          error: e.message,
+          error: message,
         ),
       );
     }
@@ -375,13 +377,23 @@ extension on RequestExecutor {
     }
     final cancel = FlowCancel();
     _flows[ctx.tabId] = cancel;
-    final FlowResult flow;
+    FlowResult flow;
     try {
       flow = await runFlow(
         request: working,
         scopes: ctx.scopes,
         transport: transport,
         cancel: cancel,
+      );
+    } catch (e) {
+      // A run never throws out of the executor: the runner and the CLI go
+      // on with the next request.
+      flow = FlowResult(
+        kind: working.kind,
+        opened: false,
+        steps: const [],
+        transcript: const [],
+        error: 'The flow could not run: $e',
       );
     } finally {
       if (identical(_flows[ctx.tabId], cancel)) _flows.remove(ctx.tabId);

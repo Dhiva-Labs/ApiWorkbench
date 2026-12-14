@@ -115,10 +115,15 @@ class FlowTranscript {
     return w.future.timeout(timeout, onTimeout: () {});
   }
 
-  /// Received messages from [fromSeq] on.
-  Iterable<FlowMessage> receivedFrom(int fromSeq) => _entries.where(
-    (m) => m.seq >= fromSeq && m.direction == FlowDirection.received,
-  );
+  /// Received messages from [fromSeq] on. Entries are in [FlowMessage.seq]
+  /// order without gaps, so this starts at the right place directly.
+  Iterable<FlowMessage> receivedFrom(int fromSeq) {
+    if (_entries.isEmpty) return const [];
+    final start = (fromSeq - _entries.first.seq).clamp(0, _entries.length);
+    return _entries
+        .skip(start)
+        .where((m) => m.direction == FlowDirection.received);
+  }
 }
 
 /// The connection behind a flow. One instance per run.
@@ -331,7 +336,9 @@ Future<FlowResult> runFlow({
     } on FlowError catch (e) {
       error = e.message;
       return finish();
-    } on Exception catch (e) {
+    } catch (e) {
+      // Anything else (a bad saved setting, a library error) is reported,
+      // never thrown out of the run.
       error = 'Could not connect: $e';
       return finish();
     }
@@ -342,6 +349,9 @@ Future<FlowResult> runFlow({
         await call.sendSaved();
       } on FlowError catch (e) {
         error = e.message;
+        return finish();
+      } catch (e) {
+        error = 'Could not send the saved message: $e';
         return finish();
       }
     }
@@ -399,7 +409,7 @@ Future<FlowResult> runFlow({
           } on _Cancelled {
             error = stop.reason;
             result = done(FlowStepState.failed, stop.reason);
-          } on Exception catch (e) {
+          } catch (e) {
             result = done(FlowStepState.failed, 'Not sent: $e');
           }
         case FlowStepKind.expect:
@@ -431,7 +441,7 @@ Future<FlowResult> runFlow({
           final want = Duration(milliseconds: step.ms);
           final wait = want < left() ? want : left();
           try {
-            await _bounded(Future<void>.delayed(wait), null, stop);
+            await _sleep(wait, stop);
             result = wait < want
                 ? done(FlowStepState.failed, outOfTime())
                 : done(FlowStepState.passed, 'Waited ${step.ms} ms.');
@@ -454,7 +464,7 @@ Future<FlowResult> runFlow({
           } on _Cancelled {
             error = stop.reason;
             result = done(FlowStepState.failed, stop.reason);
-          } on Exception catch (e) {
+          } catch (e) {
             result = done(FlowStepState.failed, 'Could not close: $e');
           }
         case FlowStepKind.expectStatus:
@@ -615,11 +625,16 @@ Future<_ExpectOutcome> _expect(
   Duration Function() flowLeft,
   FlowCancel stop,
 ) async {
+  // A step that can never match (a bad regular expression) fails at once.
+  if (e.invalid != null) return _ExpectOutcome.miss(e.invalid!);
   final clock = Stopwatch()..start();
+  // Each message is checked once, however often the step wakes up.
+  var next = cursor;
+  var seen = 0;
+  FlowMessage? last;
   while (true) {
-    var seen = 0;
-    FlowMessage? last;
-    for (final m in t.receivedFrom(cursor)) {
+    for (final m in t.receivedFrom(next)) {
+      next = m.seq + 1;
       final o = e.check(m);
       if (o.problem != null) return _ExpectOutcome.miss(o.problem!);
       if (o.matched) return _ExpectOutcome.hit(m);
@@ -649,6 +664,20 @@ Future<_ExpectOutcome> _expect(
     }
     await t.changed(stepRest < flowRest ? stepRest : flowRest);
   }
+}
+
+/// Waits [d], or less when [stop] is cancelled; the timer goes with it.
+Future<void> _sleep(Duration d, FlowCancel stop) {
+  if (stop.isCancelled) return Future.error(_Cancelled());
+  final done = Completer<void>();
+  final timer = Timer(d, () {
+    if (!done.isCompleted) done.complete();
+  });
+  stop.whenCancelled.then((_) {
+    timer.cancel();
+    if (!done.isCompleted) done.completeError(_Cancelled());
+  });
+  return done.future;
 }
 
 class _OutOfTime implements Exception {}
