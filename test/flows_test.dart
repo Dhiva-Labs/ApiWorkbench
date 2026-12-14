@@ -8,6 +8,8 @@ import 'package:api_workbench/services/flows/flow_match.dart';
 import 'package:api_workbench/services/flows/flow_model.dart';
 import 'package:api_workbench/services/grpc/grpc.dart';
 import 'package:api_workbench/services/collection_diff.dart';
+import 'package:api_workbench/services/collection_docs.dart';
+import 'package:api_workbench/services/docs_site.dart';
 import 'package:api_workbench/services/http_service.dart';
 import 'package:api_workbench/services/postman_import.dart';
 import 'package:api_workbench/services/workspace.dart';
@@ -200,6 +202,31 @@ void main() {
       final changes = diffRequests(req, edited);
       expect(changes.single.field, 'Protocol settings');
       expect(changes.single.after.join('\n'), contains('close'));
+    });
+
+    test('collection docs list a request\'s flow steps', () async {
+      final req = flowRequest(RequestKind.websocket, 'wss://x.test/live', [
+        send('{"op":"login","key":"sk_live_flow_secret"}'),
+        expectMsg(FlowMatch.jsonEquals, path: 'type', value: 'ready'),
+      ]);
+      final col = CollectionModel(name: 'Live', requests: [req]);
+      for (final doc in [
+        buildCollectionMarkdown(col, secrets: {'sk_live_flow_secret'}),
+        buildCollectionHtml(col, secrets: {'sk_live_flow_secret'}),
+      ]) {
+        expect(doc, contains('Flow (2 steps)'));
+        expect(doc, contains('2. Expect JSON type ='));
+        expect(doc, isNot(contains('sk_live_flow_secret')));
+      }
+      // The multi-page docs site uses the same blocks.
+      final site = await buildDocsSite(
+        col,
+        secrets: {'sk_live_flow_secret'},
+        languages: const [],
+      );
+      final pages = site.values.join('\n');
+      expect(pages, contains('Flow (2 steps)'));
+      expect(pages, isNot(contains('sk_live_flow_secret')));
     });
 
     test('bad values fall back to defaults', () {
