@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -250,6 +251,11 @@ class _ImportDialogState extends State<_ImportDialog> {
       return;
     }
     final (nc, ne) = state.addImported(r.collections, r.environments);
+    // A copy of each spec read, for "Matches the OpenAPI spec" checks.
+    for (final i in _inputs) {
+      final b = i.bundle;
+      if (b != null) unawaited(state.specs.keep(b.sha256, b.document));
+    }
     if (state.activeEnvironmentId == null && r.environments.length == 1) {
       state.setActiveEnvironment(r.environments.single.id);
     }
