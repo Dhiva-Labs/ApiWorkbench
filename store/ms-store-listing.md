@@ -54,22 +54,34 @@ WORKS THE WAY YOU DO
 • Optional Chaos Mode: a sound for each kind of status and confetti on success
 ```
 
+## Short description
+
+```
+A keyboard-friendly API client for REST, GraphQL, gRPC and WebSocket: import Postman and OpenAPI, script your tests, load test and run in CI. No account needed.
+```
+
 ## Product features
-*(Store: up to 20, 200 characters each)*
+*(Store: up to 20, 200 characters each. Merged with the 1.4.0 list: entries that still hold are kept.)*
 
 ```
 Every HTTP method including QUERY, over HTTP/1.1, HTTP/2 or HTTP/3
 JSON, text, XML, form-urlencoded, multipart, binary file and GraphQL bodies
 Bearer, Basic, API key, OAuth 2.0, OAuth 1.0, Digest, NTLM, AWS v4, Hawk, EdgeGrid and JWT auth
-WebSocket, Socket.IO, MQTT, Server-Sent Events and gRPC requests
-Pre-request and test scripts with the Postman pm API
-Tests, captures and a collection runner with data files
-Load testing with up to 1,000 parallel users and HTML, CSV or JSON reports
-Command-line runner for CI with JUnit, JSON and HTML reports
-Postman, OpenAPI, Swagger, HAR and cURL import
-Postman, OpenAPI and cURL export, and code in 19 languages
-Environments, globals, collection and dynamic variables
-Secrets kept in Windows data protection
-History of your last 100 sends and version history per collection
-Cookie jar, console, proxy and client certificates
+Environments, globals, collection variables and Postman dynamic variables
+Import Postman collections (v1, v2.0, v2.1), OpenAPI 3.0/3.1, Swagger 2.0, HAR and cURL
+Folders, request tabs, the history of your last 100 sends and version history
+WebSocket, Socket.IO, MQTT, Server-Sent Events and gRPC requests with a live message log
+Pre-request and test scripts with the Postman pm API, chai and ajv
+Tests after every send: status, body, JSON field, header and response time
+Captures: save values from a response into variables for later requests
+Collection runner with iterations, delays, CSV or JSON data files and a monitor mode
+Load testing with up to 1,000 parallel users, live p50/p95/p99 latency and HTML, CSV or JSON reports
+apiworkbench-cli: a Newman-style command-line runner for CI with JUnit, JSON and HTML reports
+Export to Postman, OpenAPI and cURL, and code for a request in 19 languages
+Docs for a request or a whole collection as HTML or Markdown, secrets masked
+Workspace export and import to move collections between machines
+Passwords and tokens kept in Windows data protection, not in workspace files
+GraphQL schema by introspection, cookie jar, console, proxy and client certificates
+Light and dark themes, keyboard-friendly, hover help everywhere and an optional Chaos Mode
+No account, no ads, no telemetry; your data stays on your PC
 ```
