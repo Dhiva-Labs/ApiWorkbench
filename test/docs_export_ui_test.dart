@@ -183,11 +183,12 @@ void main() {
     await _open(tester, h, fake);
     await _tap(tester, find.text('Site (folder)'));
     await _export(tester);
-    final out = '${parent.path}/shop-api-docs';
-    expect(File('$out/index.html').existsSync(), isTrue);
-    expect(File('$out/style.css').existsSync(), isTrue);
+    final sep = Platform.pathSeparator;
+    final out = '${parent.path}${sep}shop-api-docs';
+    expect(File('$out${sep}index.html').existsSync(), isTrue);
+    expect(File('$out${sep}style.css').existsSync(), isTrue);
     expect(Directory(out).listSync().length, greaterThan(4));
-    expect(find.textContaining('$out/index.html'), findsOneWidget);
+    expect(find.textContaining('$out${sep}index.html'), findsOneWidget);
     await h.tearDown(tester);
   });
 
