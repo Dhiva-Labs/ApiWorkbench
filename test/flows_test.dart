@@ -86,14 +86,12 @@ void main() {
     RequestModel r, {
     VarScopes? scopes,
     RequestExecutor? executor,
-    Duration? timeout,
   }) => (executor ?? RequestExecutor(http)).execute(
     r,
     ExecContext(
       scopes: scopes ?? VarScopes(),
       tabId: 'flow-test',
       record: false,
-      timeout: timeout,
     ),
   );
 
@@ -476,16 +474,6 @@ void main() {
       expect(clock.elapsedMilliseconds, lessThan(5000));
       expect(r.pass, isFalse);
       expect(r.response.error, 'Cancelled.');
-    });
-
-    test('an outer limit (the CLI timeout) caps the flow', () async {
-      final r = await run(
-        flowRequest(RequestKind.websocket, ws.url, [
-          expectMsg(FlowMatch.contains, value: 'never', timeoutMs: 20000),
-        ]),
-        timeout: const Duration(milliseconds: 300),
-      );
-      expect(r.flow!.steps.single.message, contains('ran out of time'));
     });
   });
 

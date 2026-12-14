@@ -32,6 +32,7 @@ Map<String, Object?> reportToJson(RunReport r) {
       'requests': counts(r.sent.length, r.requestsFailed),
       'tests': counts(r.testsTotal, r.testsFailed),
       'assertions': counts(r.assertionsTotal, r.assertionsFailed),
+      'flowSteps': counts(r.flowStepsTotal, r.flowStepsFailed),
       'receivedBytes': r.receivedBytes,
       'responseTimeMs': {'average': r.avgMs, 'min': r.minMs, 'max': r.maxMs},
     },
@@ -60,6 +61,7 @@ Map<String, Object?> _step(StepResult s) => {
   'at': s.at.toUtc().toIso8601String(),
   'passed': s.pass,
   'skipped': s.skipped,
+  if (s.skipped) 'skipReason': s.skipText,
   'request': {'method': s.method, 'url': s.url},
   'response': s.skipped
       ? null
@@ -79,6 +81,37 @@ Map<String, Object?> _step(StepResult s) => {
   'logs': [
     for (final l in s.logs) {'level': l.level.name, 'message': l.message},
   ],
+  if (s.flow != null) 'flow': _flow(s.flow!),
+};
+
+Map<String, Object?> _flow(FlowReport f) => {
+  'kind': f.kind,
+  'opened': f.opened,
+  'summary': f.summary,
+  'status': f.status,
+  'steps': [
+    for (final x in f.steps)
+      {
+        'step': x.number,
+        'name': x.name,
+        'state': x.state,
+        if (x.message.isNotEmpty) 'message': x.message,
+        'durationMs': x.durationMs,
+        if (x.implicit) 'implicit': true,
+      },
+  ],
+  'transcript': [
+    for (final t in f.transcript)
+      {
+        'direction': t.direction,
+        'at': t.at.toUtc().toIso8601String(),
+        'event': ?t.event,
+        'size': t.size,
+        if (t.error) 'error': true,
+        'text': t.text,
+      },
+  ],
+  'transcriptOmitted': f.omitted,
 };
 
 Map<String, Object?> _check(CheckOutcome c) => {

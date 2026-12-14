@@ -95,6 +95,7 @@ class CliRunner {
             timedOut = true;
             http.cancel(_tabId);
             http.cancel('$_tabId-script');
+            executor.cancelFlow(_tabId, _timedOut(limit));
           });
         }
         final ExecResult exec;
@@ -165,9 +166,7 @@ class CliRunner {
     String m(String s) => mask.text(s);
     final res = exec.response;
     String? error = res.error;
-    if (timedOut != null && error != null) {
-      error = 'The request timed out after ${timedOut.inMilliseconds} ms.';
-    }
+    if (timedOut != null && error != null) error = _timedOut(timedOut);
     final text = res.error == null && !exec.skipped ? res.bodyText : null;
     final limit = StepResult.bodyLimit;
     final truncated = text != null && text.length > limit;
@@ -176,7 +175,9 @@ class CliRunner {
       id: req.id,
       name: req.name,
       folder: req.folder,
-      method: req.method.toUpperCase(),
+      method: req.kind == RequestKind.http
+          ? req.method.toUpperCase()
+          : req.kind.badge,
       url: mask.url(res.finalUrl ?? fallbackUrl),
       at: DateTime.now(),
       status: res.statusCode,
@@ -199,10 +200,56 @@ class CliRunner {
       ],
       scriptError: exec.scriptError == null ? null : m(exec.scriptError!),
       skipped: exec.skipped,
+      skipReason: exec.skipReason,
       logs: [
         for (final l in exec.logs)
           ConsoleLine(l.level, m(l.message), at: l.at, source: l.source),
       ],
+      flow: exec.flow == null ? null : _flow(exec.flow!, m),
+    );
+  }
+
+  static String _timedOut(Duration d) =>
+      'The request timed out after ${d.inMilliseconds} ms.';
+
+  /// A flow as reports show it: step messages and transcript masked, each
+  /// message and the transcript cut to size.
+  static FlowReport _flow(FlowResult f, String Function(String) m) {
+    const limit = FlowReport.transcriptLimit;
+    final all = f.transcript;
+    final kept = all.length > limit ? all.sublist(0, limit) : all;
+    String clipped(String s) => s.length > TranscriptLine.textLimit
+        ? '${s.substring(0, TranscriptLine.textLimit)}...'
+        : s;
+    return FlowReport(
+      kind: f.kind.name,
+      opened: f.opened,
+      summary: f.summary,
+      status: f.status == null ? null : m('${f.status}'),
+      steps: [
+        for (final s in f.steps)
+          FlowStepOutcome(
+            s.index + 1,
+            m(s.label),
+            s.state.name,
+            m(s.message),
+            durationMs: s.durationMs,
+            implicit: s.implicit,
+          ),
+      ],
+      transcript: [
+        for (final t in kept)
+          TranscriptLine(
+            t.direction.name,
+            // Masked before cutting, so a secret is never half shown.
+            clipped(m(t.data)),
+            at: t.time,
+            event: t.event == null ? null : m(t.event!),
+            size: t.size,
+            error: t.error,
+          ),
+      ],
+      omitted: all.length - kept.length + f.dropped,
     );
   }
 

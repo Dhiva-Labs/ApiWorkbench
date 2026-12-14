@@ -263,20 +263,18 @@ class FlowResult {
 }
 
 /// Runs [request]'s flow over [transport]. [scopes] fill in variables (as
-/// each step starts) and receive captures. [limit] caps the flow's own
-/// time limit (the CLI's `--timeout-request`).
+/// each step starts) and receive captures. [cancel] stops it from outside
+/// (the runner's Stop, the CLI's `--timeout-request`).
 Future<FlowResult> runFlow({
   required RequestModel request,
   required VarScopes scopes,
   required FlowTransport transport,
   FlowCancel? cancel,
-  Duration? limit,
 }) async {
   final cfg = FlowConfig.of(request);
   final steps = cfg.steps;
   final clock = Stopwatch()..start();
-  var budget = Duration(milliseconds: cfg.timeoutMs);
-  if (limit != null && limit < budget) budget = limit;
+  final budget = Duration(milliseconds: cfg.timeoutMs);
   final transcript = FlowTranscript();
   final stop = cancel ?? FlowCancel();
   unawaited(stop.whenCancelled.then((_) => transcript.wake()));

@@ -6,6 +6,9 @@ import 'report.dart';
 /// script test. A request without checks is one case, "Status code below
 /// 400", so every request shows up. A request that got no response is an
 /// error; a failed check is a failure.
+///
+/// A WebSocket, SSE or gRPC request has one case per flow step (steps not
+/// reached are skipped), and its transcript as the suite's `system-out`.
 String renderJunit(RunReport r) {
   final suites = StringBuffer();
   var tests = 0, failures = 0, errors = 0, skipped = 0;
@@ -28,6 +31,12 @@ String renderJunit(RunReport r) {
       'skipped="$suiteSkipped" time="${seconds(s.durationMs)}" '
       'timestamp="${s.at.toUtc().toIso8601String()}">',
     );
+    final flow = s.flow;
+    if (flow != null && flow.transcript.isNotEmpty) {
+      suites.writeln(
+        '    <system-out>${xmlEscape(_transcript(flow))}</system-out>',
+      );
+    }
     for (var i = 0; i < cases.length; i++) {
       final c = cases[i];
       // The request's time goes on its first case, so the cases add up.
@@ -78,9 +87,7 @@ String _classname(RunReport r, StepResult s) => [
 
 List<_Case> _cases(RunReport r, StepResult s) {
   if (s.skipped) {
-    return [
-      _Case('Request', _Kind.skipped, text: 'Skipped by a pre-request script.'),
-    ];
+    return [_Case('Request', _Kind.skipped, text: s.skipText)];
   }
   final out = <_Case>[];
   if (s.error != null) {
@@ -105,6 +112,23 @@ List<_Case> _cases(RunReport r, StepResult s) {
             ),
     );
   }
+  final flow = s.flow;
+  for (final f in flow?.steps ?? const <FlowStepOutcome>[]) {
+    out.add(switch (f.state) {
+      'passed' => _Case(f.title, _Kind.pass),
+      'failed' => _Case(
+        f.title,
+        _Kind.failure,
+        type: 'StepError',
+        text: f.message.isEmpty ? f.title : f.message,
+      ),
+      _ => _Case(
+        f.title,
+        _Kind.skipped,
+        text: 'Not run: an earlier step failed.',
+      ),
+    });
+  }
   for (final t in s.tests) {
     out.add(
       t.pass
@@ -116,6 +140,11 @@ List<_Case> _cases(RunReport r, StepResult s) {
               text: t.message.isEmpty ? t.name : t.message,
             ),
     );
+  }
+  if (flow != null) {
+    // A flow without steps or tests passes when it connected.
+    if (out.isEmpty) out.add(const _Case('Connection opened', _Kind.pass));
+    return out;
   }
   if (s.assertions.isEmpty && s.tests.isEmpty && s.error == null) {
     final ok = s.status < 400;
@@ -131,4 +160,18 @@ List<_Case> _cases(RunReport r, StepResult s) {
     );
   }
   return out;
+}
+
+/// The transcript as plain lines: time, direction, event and text.
+String _transcript(FlowReport f) {
+  final b = StringBuffer();
+  for (final t in f.transcript) {
+    final event = t.event == null ? '' : ' [${t.event}]';
+    b.writeln(
+      '${t.at.toUtc().toIso8601String()} ${t.direction.toUpperCase()}'
+      '$event ${t.text}',
+    );
+  }
+  if (f.omitted > 0) b.writeln('(${f.omitted} more lines left out)');
+  return b.toString();
 }

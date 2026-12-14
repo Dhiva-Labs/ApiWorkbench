@@ -15,12 +15,13 @@ class LoadedRun {
     required this.environment,
     required this.environmentName,
     required this.data,
-    this.notRun = 0,
   });
 
   final CollectionModel collection;
 
-  /// The requests to send, in order: HTTP requests of the chosen folders.
+  /// The requests to run, in order: every request of the chosen folders.
+  /// WebSocket, SSE and gRPC requests run their flows; Socket.IO and MQTT
+  /// requests are reported as skipped.
   final List<RequestModel> requests;
   final List<KV> globals;
 
@@ -29,9 +30,6 @@ class LoadedRun {
   final List<KV>? environment;
   final String? environmentName;
   final List<Map<String, String>> data;
-
-  /// Requests left out because they are not HTTP (WebSocket, gRPC, ...).
-  final int notRun;
 }
 
 /// Reads [o]'s files. Throws [InputError] with a readable message for a
@@ -76,14 +74,10 @@ LoadedRun loadRun(RunOptions o) {
     }
   }
 
-  final http = [
-    for (final r in collection.requests)
-      if (r.kind == RequestKind.http) r,
-  ];
-  final selected = _selectFolders(collection, http, o.folders);
+  final selected = _selectFolders(collection, collection.requests, o.folders);
   if (selected.isEmpty) {
     throw InputError(
-      'Nothing to run: "${collection.name}" has no HTTP requests'
+      'Nothing to run: "${collection.name}" has no requests'
       '${o.folders.isEmpty ? '' : ' in ${o.folders.join(', ')}'}.',
     );
   }
@@ -94,7 +88,6 @@ LoadedRun loadRun(RunOptions o) {
     environment: environment,
     environmentName: environmentName,
     data: data,
-    notRun: collection.requests.length - http.length,
   );
 }
 
@@ -207,10 +200,10 @@ void _setAll(List<KV> list, Map<String, String> values) {
 
 List<RequestModel> _selectFolders(
   CollectionModel c,
-  List<RequestModel> http,
+  List<RequestModel> requests,
   List<String> folders,
 ) {
-  if (folders.isEmpty) return http;
+  if (folders.isEmpty) return requests;
   String clean(String f) => f.trim().replaceAll(RegExp(r'^/+|/+$'), '');
   final known = <String>{
     ...c.folders.keys,
@@ -227,7 +220,7 @@ List<RequestModel> _selectFolders(
     }
   }
   return [
-    for (final r in http)
+    for (final r in requests)
       if (wanted.any((f) => r.folder == f || r.folder.startsWith('$f/'))) r,
   ];
 }

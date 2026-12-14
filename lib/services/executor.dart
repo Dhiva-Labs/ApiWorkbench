@@ -11,7 +11,8 @@ import 'http_service.dart';
 import 'net_config.dart' show createIoClient;
 import 'protocols/sse_connection.dart';
 import 'protocols/websocket_connection.dart';
-import 'request_builder.dart' show FileReadPolicy, RequestBuildException;
+import 'request_builder.dart'
+    show FileReadPolicy, RequestBuildException, substituteVars;
 import 'scripting/script_engine.dart';
 import 'scripting/script_trust.dart';
 import 'var_scopes.dart';
@@ -31,7 +32,6 @@ class ExecContext {
     this.runScripts = true,
     this.record = true,
     this.onAuthUpdated,
-    this.timeout,
   });
 
   final VarScopes scopes;
@@ -53,10 +53,6 @@ class ExecContext {
   /// An auth scheme stored new settings (e.g. a refreshed OAuth token) on
   /// the request's or its parent's auth.
   final void Function()? onAuthUpdated;
-
-  /// Longest a WebSocket, SSE or gRPC flow may run, below its own limit
-  /// (the CLI's `--timeout-request`). HTTP requests ignore it.
-  final Duration? timeout;
 }
 
 class ExecResult {
@@ -325,6 +321,8 @@ extension on RequestExecutor {
     final net = settings.network;
     final policy = FileReadPolicy.current;
     final FlowTransport transport;
+    // Where the flow connects, for reports (variables filled in).
+    var url = substituteVars(working.url, vars);
     try {
       transport = switch (working.kind) {
         RequestKind.websocket => WebSocketFlowTransport(
@@ -352,7 +350,7 @@ extension on RequestExecutor {
       };
     } on RequestBuildException catch (e) {
       return ExecResult(
-        response: ResponseData(error: e.message),
+        response: ResponseData(error: e.message, finalUrl: url),
         sent: working,
         scriptTests: tests,
         logs: logs,
@@ -367,6 +365,14 @@ extension on RequestExecutor {
       );
     }
 
+    switch (transport) {
+      case WebSocketFlowTransport(:final config):
+        url = '${config.url}';
+      case SseFlowTransport(:final config):
+        url = '${config.url}';
+      default:
+        break;
+    }
     final cancel = FlowCancel();
     _flows[ctx.tabId] = cancel;
     final FlowResult flow;
@@ -376,7 +382,6 @@ extension on RequestExecutor {
         scopes: ctx.scopes,
         transport: transport,
         cancel: cancel,
-        limit: ctx.timeout,
       );
     } finally {
       if (identical(_flows[ctx.tabId], cancel)) _flows.remove(ctx.tabId);
@@ -386,7 +391,7 @@ extension on RequestExecutor {
           ? null
           : (flow.error ?? 'Could not connect.'),
       durationMs: flow.durationMs,
-      finalUrl: working.url,
+      finalUrl: url,
     );
 
     String? scriptError;

@@ -11,6 +11,8 @@ import 'dart:io';
 ///   `t-123`, else `{"error":"bad token"}`
 /// - `bye` → closes with code 1000
 /// - `echo:<text>` → `<text>`
+/// - `many:<n>` → `item 1` … `item n`
+/// - `long:<n>` → one message of n `x` characters
 /// - anything else → `{"echo": <text>}`
 class FlowWsServer {
   FlowWsServer._(this.server);
@@ -55,6 +57,13 @@ class FlowWsServer {
           ws.close(1000, 'bye');
         } else if (data.startsWith('echo:')) {
           ws.add(data.substring(5));
+        } else if (data.startsWith('many:')) {
+          final n = int.parse(data.substring(5));
+          for (var i = 1; i <= n; i++) {
+            ws.add('item $i');
+          }
+        } else if (data.startsWith('long:')) {
+          ws.add('x' * int.parse(data.substring(5)));
         } else {
           Object? json;
           try {

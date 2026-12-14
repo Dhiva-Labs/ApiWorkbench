@@ -28,6 +28,10 @@ class Glyphs {
   String get request => unicode ? '→' : '>';
   String get folder => unicode ? '❏' : '#';
   String get log => unicode ? '»' : '>>';
+  String get notRun => unicode ? '–' : '-';
+  String get sent => unicode ? '↑' : '>';
+  String get received => unicode ? '↓' : '<';
+  String get system => unicode ? '·' : '*';
 }
 
 /// Newman-style progress while the run goes (one block per request), then
@@ -86,12 +90,16 @@ class CliReporter {
     final p = '$indent  ';
     _line('$indent${g.request} ${s.name}');
     if (s.skipped) {
-      _line('$p${a.dim('skipped by a pre-request script')}');
+      _line('$p${a.dim('skipped: ${s.skipText}')}');
       return;
     }
+    final flow = s.flow;
     final String result;
     if (s.error != null) {
       result = a.red('errored');
+    } else if (flow != null) {
+      final text = '${flow.summary}, ${formatMs(s.durationMs)}';
+      result = s.pass ? text : a.yellow(text);
     } else {
       final text =
           '${s.status}${s.statusMessage.isEmpty ? '' : ' ${s.statusMessage}'}, '
@@ -103,7 +111,10 @@ class CliReporter {
     for (final l in s.logs) {
       _line('$p${_logLine(l)}');
     }
-    if (verbose && s.error == null) {
+    for (final f in flow?.steps ?? const <FlowStepOutcome>[]) {
+      _flowStep(p, f);
+    }
+    if (verbose && s.error == null && flow == null) {
       s.headers.forEach((k, v) {
         for (final value in v) {
           _line('$p${a.dim('< $k: $value')}');
@@ -118,6 +129,14 @@ class CliReporter {
     }
     for (final c in [...s.assertions, ...s.tests]) {
       _check(p, c);
+    }
+    if (verbose && flow != null) {
+      for (final t in flow.transcript) {
+        _line('$p${a.dim(_transcriptLine(t))}');
+      }
+      if (flow.omitted > 0) {
+        _line('$p${a.dim('(${flow.omitted} more transcript lines)')}');
+      }
     }
     for (final f in s.failures) {
       if (f.type == 'RequestError' ||
@@ -137,6 +156,30 @@ class CliReporter {
     };
   }
 
+  void _flowStep(String p, FlowStepOutcome f) {
+    final why = f.message.isEmpty ? '' : ' - ${f.message}';
+    switch (f.state) {
+      case 'passed':
+        _line('$p${a.green(g.ok)} ${f.title}');
+      case 'failed':
+        _line('$p${a.red('${g.fail} ${f.title}$why')}');
+      default:
+        _line('$p${a.dim('${g.notRun} ${f.title} (not run)')}');
+    }
+  }
+
+  String _transcriptLine(TranscriptLine t) {
+    final arrow = switch (t.direction) {
+      'sent' => g.sent,
+      'received' => g.received,
+      _ => g.system,
+    };
+    final event = t.event == null || t.event == 'message'
+        ? ''
+        : '[${t.event}] ';
+    return '$arrow $event${clip(t.text, 300).replaceAll('\n', ' ')}';
+  }
+
   void _check(String p, CheckOutcome c) {
     if (c.pass) {
       _line('$p${a.green(g.ok)} ${c.name}');
@@ -154,11 +197,12 @@ class CliReporter {
       ['requests', r.sent.length, r.requestsFailed],
       ['tests', r.testsTotal, r.testsFailed],
       ['assertions', r.assertionsTotal, r.assertionsFailed],
+      if (r.hasFlows) ['flow steps', r.flowStepsTotal, r.flowStepsFailed],
     ]);
     _line();
     _line('total run duration: ${formatMs(r.durationMs)}');
     _line('total data received: ${formatBytes(r.receivedBytes)}');
-    if (r.sent.isNotEmpty) {
+    if (r.timedRequests > 0) {
       _line(
         'average response time: ${formatMs(r.avgMs)} '
         '[min: ${formatMs(r.minMs)}, max: ${formatMs(r.maxMs)}]',
