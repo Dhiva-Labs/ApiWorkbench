@@ -60,6 +60,7 @@ class ScriptConsentQuestion {
   const ScriptConsentQuestion({
     required this.name,
     required this.scripts,
+    this.libraries = 0,
     this.request = false,
   });
 
@@ -68,6 +69,10 @@ class ScriptConsentQuestion {
 
   /// How many pre-request and test scripts it carries.
   final int scripts;
+
+  /// How many script libraries (`pm.require`) the collection carries; they
+  /// run with its scripts.
+  final int libraries;
 
   /// A request that came from an imported collection (reopened from
   /// History, for one) rather than the collection itself.
@@ -88,6 +93,7 @@ ScriptConsentQuestion? scriptConsentQuestion(
     return ScriptConsentQuestion(
       name: c.name,
       scripts: collectionScriptCount(c),
+      libraries: c.libraries.length,
     );
   }
   final own = requests.where(hasUntrustedOwnScripts).toList();

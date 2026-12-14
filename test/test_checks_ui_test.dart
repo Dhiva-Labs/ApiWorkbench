@@ -3,6 +3,8 @@ import 'package:api_workbench/services/openapi_contract.dart';
 import 'package:api_workbench/services/openapi_sync.dart';
 import 'package:api_workbench/state/app_state.dart';
 import 'package:api_workbench/theme.dart';
+import 'package:api_workbench/ui/collection_settings_dialog.dart';
+import 'package:api_workbench/ui/request/scripts_tab.dart';
 import 'package:api_workbench/ui/request/tests_tab.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -179,6 +181,87 @@ void main() {
     await waitFor(tester, find.textContaining('not saved in a collection'));
     expect(find.text('Choose spec file…'), findsNothing);
     await tester.pumpWidget(const SizedBox());
+    await h.tearDown(tester);
+  });
+
+  for (final e in _sizes.entries) {
+    testWidgets('the Libraries tab fits a ${e.key} and saves', (tester) async {
+      size(tester, e.value);
+      await h.setUp(tester);
+      final c = h.state.addCollection('Shop');
+      await tester.pumpWidget(
+        opener(buildTheme(), (ctx) => showCollectionSettings(ctx, h.state, c)),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      // On a phone the tab bar scrolls.
+      await tester.ensureVisible(find.widgetWithText(Tab, 'Libraries'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(Tab, 'Libraries'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('pm.require("name")'), findsOneWidget);
+
+      await tester.tap(find.text('Add library'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ScriptCodeEditor), findsOneWidget);
+      expect(c.libraries.keys, ['library1']);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Library name'),
+        '@team/auth',
+      );
+      await tester.pump();
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(ScriptCodeEditor),
+          matching: find.byType(TextField),
+        ),
+        'module.exports = 1;',
+      );
+      await tester.pump();
+      expect(c.libraries, {'@team/auth': 'module.exports = 1;'});
+
+      // A second library may not take the same name.
+      await tester.ensureVisible(find.text('Add library'));
+      await tester.tap(find.text('Add library'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Library name').last,
+        '@team/auth',
+      );
+      await tester.pump();
+      expect(find.text('Another library has this name'), findsOneWidget);
+      expect(c.libraries.keys, ['@team/auth']);
+      expect(tester.takeException(), isNull);
+
+      // A phone shows the dialog full screen, closed with its close button.
+      await tester.tap(
+        e.key == 'phone' ? find.byType(CloseButton) : find.text('Done'),
+      );
+      await tester.pumpAndSettle();
+      final saved = await h.saved(tester);
+      expect(saved.single.libraries, {'@team/auth': 'module.exports = 1;'});
+      await h.tearDown(tester);
+    });
+  }
+
+  testWidgets('folders have no Libraries tab', (tester) async {
+    await h.setUp(tester);
+    final c = h.state.addCollection('Shop');
+    c.requests.add(RequestModel(name: 'A', folder: 'Orders'));
+    await tester.pumpWidget(
+      opener(
+        buildTheme(),
+        (ctx) => showFolderSettings(ctx, h.state, c, 'Orders'),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(Tab, 'Scripts'), findsOneWidget);
+    expect(find.widgetWithText(Tab, 'Libraries'), findsNothing);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
     await h.tearDown(tester);
   });
 }

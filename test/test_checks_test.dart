@@ -531,6 +531,7 @@ void main() {
     test('the docs list every kind, a schema on one line', () {
       final c = CollectionModel(
         name: 'Docs',
+        libraries: {'auth': 'module.exports = {}', '@team/util': ''},
         requests: [
           RequestModel(
             name: 'List',
@@ -551,6 +552,9 @@ void main() {
       expect(md, contains('{ "type": "array" }'));
       expect(md, contains('Header exists'));
       expect(md, contains('Matches the OpenAPI spec'));
+      expect(md, contains('Script libraries'));
+      expect(md, contains('@team/util'));
+      expect(md, isNot(contains('module.exports')));
     });
   });
 
@@ -558,6 +562,7 @@ void main() {
     test('new checks become pm.test code; the contract check is noted', () {
       final c = CollectionModel(
         name: 'Export',
+        libraries: {'auth': 'module.exports = 1;'},
         requests: [
           RequestModel(
             name: 'R',
@@ -606,6 +611,11 @@ void main() {
       expect(code, contains('to.have.jsonSchema({"type":"object"})'));
       expect(out.notes.join('\n'), contains('"Matches the OpenAPI spec"'));
       expect(out.notes.join('\n'), contains('1 test(s) were left out'));
+      expect(
+        out.notes.join('\n'),
+        contains('1 script library was left out (auth)'),
+      );
+      expect(out.json, isNot(contains('module.exports')));
     });
   });
 }

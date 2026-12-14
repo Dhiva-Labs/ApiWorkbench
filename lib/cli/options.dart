@@ -391,9 +391,9 @@ Options of "run":
 ${run.usage}
 
 Scripts:
-  The pre-request and test scripts of the collection you run are run. (The
-  app asks before it first runs scripts from an imported collection; here
-  you choose the file yourself.)
+  The pre-request and test scripts of the collection you run are run, with
+  its script libraries for pm.require(). (The app asks before it first runs
+  scripts from an imported collection; here you choose the file yourself.)
 
 OpenAPI contract:
   "Matches the OpenAPI spec" tests, and every response with --contract, are

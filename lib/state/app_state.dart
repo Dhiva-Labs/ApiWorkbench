@@ -323,6 +323,13 @@ class AppState extends ChangeNotifier {
         target.variables.add(v);
         variables++;
       }
+      // Libraries the target lacks come along; being imported code, they
+      // make it ask before scripts run, like imported scripts do.
+      for (final e in c.libraries.entries) {
+        if (target.libraries.containsKey(e.key)) continue;
+        target.libraries[e.key] = e.value;
+        target.untrusted = true;
+      }
     }
     _persistCollections();
     return (requests: requests, variables: variables);

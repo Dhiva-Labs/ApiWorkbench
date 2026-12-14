@@ -62,6 +62,8 @@ class ScriptCodec implements JsHost {
       'dynamic': {
         for (final n in dynamicVariableNames) n: dynamicVariable(n) ?? '',
       },
+      // Compiled by the sandbox only when a script asks for one.
+      if (ctx.libraries.isNotEmpty) 'libraries': Map.of(ctx.libraries),
     };
   }
 

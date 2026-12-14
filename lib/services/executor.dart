@@ -163,6 +163,7 @@ class RequestExecutor {
             info: info,
             sendRequest: sendFromScript,
             timeoutMs: settings.scriptTimeoutMs,
+            libraries: col?.libraries ?? const {},
           ),
         );
         logs.addAll(out.logs);
@@ -233,6 +234,7 @@ class RequestExecutor {
             info: info,
             sendRequest: sendFromScript,
             timeoutMs: settings.scriptTimeoutMs,
+            libraries: col?.libraries ?? const {},
           ),
         );
         logs.addAll(out.logs);

@@ -14,7 +14,11 @@ Future<ScriptConsent> showScriptConsentDialog(
   ScriptConsentQuestion q,
 ) async {
   final scripts = q.scripts;
-  final count = '$scripts ${scripts == 1 ? 'script' : 'scripts'}';
+  final libraries = q.libraries;
+  final count =
+      '$scripts ${scripts == 1 ? 'script' : 'scripts'} (pre-request and test)'
+      '${libraries == 0 ? '' : ' and $libraries script '
+                '${libraries == 1 ? 'library' : 'libraries'} they can load'}';
   final what = q.request ? 'request' : 'collection';
   final intro = q.request
       ? 'This request came from an imported collection whose scripts were '
@@ -43,7 +47,7 @@ Future<ScriptConsent> showScriptConsentDialog(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '$intro $count (pre-request and test). Scripts can read and '
+              '$intro $count. Scripts can read and '
               'change your variables, including the active environment and '
               'globals, and send requests of their own.',
               style: const TextStyle(height: 1.45),

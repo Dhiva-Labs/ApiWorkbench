@@ -8,6 +8,7 @@ import '../theme.dart';
 import 'adaptive.dart';
 import 'help_tip.dart';
 import 'request/auth_editor.dart';
+import 'request/scripts_tab.dart' show ScriptCodeEditor;
 import 'variables_editor.dart';
 
 /// A collection's auth, scripts, description and variables.
@@ -33,6 +34,7 @@ Future<void> showCollectionSettings(
     setTest: (v) => c.testScript = v,
     getDescription: () => c.description,
     setDescription: (v) => c.description = v,
+    libraries: c.libraries,
   ),
 );
 
@@ -95,6 +97,7 @@ class _Scope {
     required this.setDescription,
     this.variables,
     this.inheritedFrom,
+    this.libraries,
   });
 
   final String title;
@@ -107,6 +110,9 @@ class _Scope {
 
   /// Only collections have variables.
   final List<KV>? variables;
+
+  /// Only collections have script libraries; edited in place.
+  final Map<String, String>? libraries;
   final String Function() getPre;
   final void Function(String) setPre;
   final String Function() getTest;
@@ -181,6 +187,10 @@ class _SettingsBodyState extends State<_SettingsBody> {
   late final _pre = TextEditingController(text: widget.scope.getPre());
   late final _test = TextEditingController(text: widget.scope.getTest());
   late final _desc = TextEditingController(text: widget.scope.getDescription());
+  late final List<_LibraryRow> _libs = [
+    for (final e in (widget.scope.libraries ?? const {}).entries)
+      _LibraryRow(e.key, e.value),
+  ];
 
   _Scope get scope => widget.scope;
 
@@ -189,6 +199,9 @@ class _SettingsBodyState extends State<_SettingsBody> {
     _pre.dispose();
     _test.dispose();
     _desc.dispose();
+    for (final l in _libs) {
+      l.dispose();
+    }
     super.dispose();
   }
 
@@ -199,8 +212,9 @@ class _SettingsBodyState extends State<_SettingsBody> {
   @override
   Widget build(BuildContext context) {
     final hasVars = scope.variables != null;
+    final hasLibs = scope.libraries != null;
     return DefaultTabController(
-      length: hasVars ? 4 : 3,
+      length: 3 + (hasVars ? 1 : 0) + (hasLibs ? 1 : 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -232,6 +246,13 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       '{{name}}.',
                   'baseUrl = https://api.example.com',
                 ),
+              if (hasLibs)
+                _tab(
+                  'Libraries',
+                  'Code the scripts of this collection share, loaded with '
+                      'pm.require("name").',
+                  'const auth = pm.require("auth");',
+                ),
             ],
           ),
           Expanded(
@@ -246,6 +267,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                 _scripts(),
                 _docs(),
                 if (hasVars) _variables(),
+                if (hasLibs) _libraries(),
               ],
             ),
           ),
@@ -330,6 +352,133 @@ class _SettingsBodyState extends State<_SettingsBody> {
     ],
   );
 
+  /// Why [row]'s name cannot be used, or null. A name may carry a scope,
+  /// like `@team/auth`.
+  String? _libraryNameError(_LibraryRow row) {
+    final name = row.name.text.trim();
+    if (name.isEmpty) return 'Give the library a name';
+    if (RegExp(r'\s').hasMatch(name)) return 'No spaces in a library name';
+    for (final other in _libs) {
+      if (identical(other, row)) break;
+      if (other.name.text.trim() == name) {
+        return 'Another library has this name';
+      }
+    }
+    return null;
+  }
+
+  /// Writes the rows back into the collection: rows without a usable name
+  /// are left out until they get one.
+  void _saveLibraries() {
+    final out = scope.libraries!;
+    out.clear();
+    for (final l in _libs) {
+      if (_libraryNameError(l) == null) out[l.name.text.trim()] = l.code.text;
+    }
+    widget.saver.touch();
+  }
+
+  void _addLibrary() {
+    var n = _libs.length + 1;
+    bool taken(String name) => _libs.any((l) => l.name.text.trim() == name);
+    while (taken('library$n')) {
+      n++;
+    }
+    setState(
+      () => _libs.add(_LibraryRow('library$n', 'module.exports = {\n  \n};\n')),
+    );
+    _saveLibraries();
+  }
+
+  Widget _libraries() {
+    final noEngine = widget.state.scripts == null;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(4, 14, 4, 14),
+      children: [
+        Text(
+          'Code the scripts of this collection share. A library sets '
+          'module.exports; a script loads it with pm.require("name"). '
+          'Libraries run only when the collection\'s scripts are allowed to.',
+          style: TextStyle(fontSize: 12.5, color: Palette.textDim),
+        ),
+        if (noEngine)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'This build has no script engine yet, so libraries are saved '
+              'and exported but not run.',
+              style: TextStyle(fontSize: 12.5, color: Palette.textDim),
+            ),
+          ),
+        for (final l in _libs) ...[
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: l.name,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+                  decoration: InputDecoration(
+                    labelText: 'Library name',
+                    errorText: _libraryNameError(l),
+                    suffixIcon: const HelpTip(
+                      'What scripts pass to pm.require to load this library. '
+                      'A scope such as @team/ is part of the name.',
+                      title: 'Library name',
+                      example: 'pm.require("@team/auth")',
+                    ),
+                    suffixIconConstraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                  ),
+                  onChanged: (_) {
+                    setState(() {});
+                    _saveLibraries();
+                  },
+                ),
+              ),
+              IconButton(
+                tooltip: 'Delete library',
+                icon: Icon(Icons.delete_outline, color: Palette.textDim),
+                onPressed: () {
+                  setState(() => _libs.remove(l));
+                  l.dispose();
+                  _saveLibraries();
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 220,
+            child: ScriptCodeEditor(
+              key: ObjectKey(l),
+              controller: l.code,
+              onChanged: (_) => _saveLibraries(),
+              hint:
+                  'module.exports = {\n'
+                  '  greet: (name) => "Hello " + name,\n'
+                  '};',
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _addLibrary,
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Add library'),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _variables() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -349,6 +498,21 @@ class _SettingsBodyState extends State<_SettingsBody> {
       ),
     ],
   );
+}
+
+/// One library being edited: its name and code.
+class _LibraryRow {
+  _LibraryRow(String name, String code)
+    : name = TextEditingController(text: name),
+      code = TextEditingController(text: code);
+
+  final TextEditingController name;
+  final TextEditingController code;
+
+  void dispose() {
+    name.dispose();
+    code.dispose();
+  }
 }
 
 /// A labelled, monospace, growing text box for script code.

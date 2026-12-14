@@ -152,6 +152,11 @@ PostmanExport buildPostmanCollection(
       if (stats.assertionsLeftOut > 0)
         '${stats.assertionsLeftOut} test(s) were left out because they are '
             'incomplete (no header name, path, number or valid pattern).',
+      if (c.libraries.isNotEmpty)
+        '${c.libraries.length} script librar'
+            '${c.libraries.length == 1 ? 'y was' : 'ies were'} left out '
+            '(${c.libraries.keys.join(', ')}): a Postman collection has no '
+            'place for them, so pm.require() calls will not find them.',
     ],
   );
 }

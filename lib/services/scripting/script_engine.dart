@@ -45,6 +45,7 @@ class ScriptContext {
     this.responseCookies = const [],
     this.sendRequest,
     this.timeoutMs = 10000,
+    this.libraries = const {},
   });
 
   final ScriptPhase phase;
@@ -65,6 +66,9 @@ class ScriptContext {
   /// host can't send (then the script gets an error).
   final Future<ResponseData> Function(RequestModel request)? sendRequest;
   final int timeoutMs;
+
+  /// The collection's script libraries, name → source, for `pm.require`.
+  final Map<String, String> libraries;
 }
 
 /// A `pm.test` result.

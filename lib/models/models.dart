@@ -1269,11 +1269,13 @@ class CollectionModel {
     Map<String, FolderMeta>? folders,
     this.untrusted = false,
     this.openApiSource,
+    Map<String, String>? libraries,
   }) : id = id ?? newId(),
        requests = requests ?? [],
        variables = variables ?? [],
        auth = auth ?? AuthConfig(),
-       folders = folders ?? {};
+       folders = folders ?? {},
+       libraries = libraries ?? {};
 
   String id;
   String name;
@@ -1309,6 +1311,11 @@ class CollectionModel {
   /// else, and for collections saved before it existed.
   Map<String, dynamic>? openApiSource;
 
+  /// Shared script code, name → JavaScript source, that the collection's
+  /// scripts load with `pm.require('name')` (CommonJS: the library sets
+  /// `module.exports`). Code like the scripts: it runs only when they may.
+  Map<String, String> libraries;
+
   Map<String, String> get variableMap => kvMap(variables);
 
   /// Folder paths from the root down to [folder]: 'a/b' → ['a', 'a/b'].
@@ -1335,6 +1342,7 @@ class CollectionModel {
       },
     if (untrusted) 'untrusted': true,
     'openApiSource': ?openApiSource,
+    if (libraries.isNotEmpty) 'libraries': Map.of(libraries),
   };
 
   factory CollectionModel.fromJson(Map<String, dynamic> j) => CollectionModel(
@@ -1357,7 +1365,19 @@ class CollectionModel {
     openApiSource: j['openApiSource'] is Map<String, dynamic>
         ? Map.of(j['openApiSource'] as Map<String, dynamic>)
         : null,
+    libraries: _libraries(j['libraries']),
   );
+
+  /// Libraries as [toJson] wrote them; entries that are not a name and its
+  /// code are left out, so an odd value cannot break loading.
+  static Map<String, String> _libraries(Object? raw) => {
+    if (raw is Map)
+      for (final e in raw.entries)
+        if (e.key is String &&
+            (e.key as String).trim().isNotEmpty &&
+            e.value is String)
+          e.key as String: e.value as String,
+  };
 }
 
 class EnvironmentModel {

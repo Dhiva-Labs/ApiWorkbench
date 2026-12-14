@@ -244,6 +244,14 @@ class DocBuilder {
     final auth = _authBlock('Auth', c.auth);
     if (auth != null) blocks.add(auth);
     _scripts(c.preRequestScript, c.testScript);
+    // Names only: the code stays in the collection.
+    if (c.libraries.isNotEmpty) {
+      blocks.add(
+        DocBullets([
+          for (final n in c.libraries.keys) m(n),
+        ], label: 'Script libraries'),
+      );
+    }
     _variables();
     final out = blocks;
     blocks = saved;
