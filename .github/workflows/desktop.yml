@@ -7,8 +7,10 @@ name: Desktop builds
 # Every package also holds apiworkbench-cli, the command-line runner, which
 # is smoke-tested against a local server (tool/cli_smoke.dart). The runner is
 # also packed on its own (apiworkbench-cli-<version>-<os>-<arch> archives with
-# checksums, tool/package_cli.sh and .ps1). Releases are made by hand; when one
-# is published, the packages it lacks are attached.
+# checksums, tool/package_cli.sh and .ps1), and the Linux archives become the
+# container image ghcr.io/dhiva-labs/apiworkbench-cli. Releases are made by
+# hand; when one is published, the packages it lacks are attached and the image
+# is pushed.
 
 on:
   push:
@@ -823,6 +825,132 @@ jobs:
           exit 1
           EOS
           xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash "$RUNNER_TEMP/smoke.sh"
+
+  # The container image, built from the standalone Linux archives (no Flutter
+  # in it) and run on each architecture's own runner against a local server.
+  # Nothing is pushed here: that is cli-image-publish, on a release.
+  cli-image:
+    name: CLI image ${{ matrix.arch }}
+    needs: [linux]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, platform: linux/amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, platform: linux/arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: cli-linux-${{ matrix.arch }}
+          path: image-context
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the image
+        id: v
+        run: |
+          VERSION="$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          ls -l image-context
+          docker buildx build --load \
+            --platform "${{ matrix.platform }}" \
+            --file docker/cli/Dockerfile \
+            --build-arg "VERSION=$VERSION" \
+            --build-arg "REVISION=$GITHUB_SHA" \
+            --tag apiworkbench-cli:test \
+            image-context
+          docker image ls apiworkbench-cli:test
+          docker image inspect apiworkbench-cli:test \
+            --format '{{.Architecture}} {{.Config.User}} {{.Config.WorkingDir}} {{json .Config.Entrypoint}}'
+          docker image inspect apiworkbench-cli:test --format '{{json .Config.Labels}}'
+
+      - name: Run the image against a local server
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: docker/cli/smoke.sh apiworkbench-cli:test "$VERSION"
+
+  # On a published release: one multi-arch image (amd64 + arm64) on ghcr.io,
+  # tagged <version>, <major>.<minor> and latest (a pre-release only gets the
+  # first). The only job with package write access. The arm64 half is
+  # assembled under QEMU, which only runs apt-get and tar; the same archives
+  # were run natively by cli-image above.
+  cli-image-publish:
+    name: Publish the CLI image
+    if: github.event_name == 'release'
+    needs: [linux, cli-image, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/dhiva-labs/apiworkbench-cli
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: cli-linux-*
+          path: image-context
+          merge-multiple: true
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check the release tag
+        id: tags
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          VERSION="$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')"
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::release tag $TAG does not match pubspec.yaml version $VERSION"
+            exit 1
+          fi
+          tags="$IMAGE:$VERSION"
+          if [ "$PRERELEASE" != "true" ]; then
+            tags="$tags,$IMAGE:${VERSION%.*},$IMAGE:latest"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "$tags"
+
+      - name: Build and push
+        env:
+          VERSION: ${{ steps.tags.outputs.version }}
+          TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          args=()
+          for t in ${TAGS//,/ }; do args+=(--tag "$t"); done
+          docker buildx build --push \
+            --platform linux/amd64,linux/arm64 \
+            --file docker/cli/Dockerfile \
+            --build-arg "VERSION=$VERSION" \
+            --build-arg "REVISION=$GITHUB_SHA" \
+            "${args[@]}" \
+            image-context
+
+      - name: Check the published image
+        env:
+          VERSION: ${{ steps.tags.outputs.version }}
+        run: |
+          docker buildx imagetools inspect "$IMAGE:$VERSION" | tee "$RUNNER_TEMP/manifest.txt"
+          for p in linux/amd64 linux/arm64; do
+            grep -Eq "Platform: +$p\$" "$RUNNER_TEMP/manifest.txt" || { echo "::error::$p is not in the manifest"; exit 1; }
+          done
+          docker run --rm "$IMAGE:$VERSION" --version
+          docker/cli/smoke.sh "$IMAGE:$VERSION" "$VERSION"
 
   # Releases are made by hand, with whatever assets the maintainer attaches.
   # When one is published, this job adds the packages built above (x64 and
