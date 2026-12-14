@@ -5,8 +5,10 @@ name: Desktop builds
 # repackaged as .rpm (Fedora, RHEL, openSUSE), Arch package, AppImage and
 # Flatpak, and an AUR PKGBUILD, each installed and run on its distribution.
 # Every package also holds apiworkbench-cli, the command-line runner, which
-# is smoke-tested against a local server (tool/cli_smoke.dart). Releases are
-# made by hand; when one is published, the packages it lacks are attached.
+# is smoke-tested against a local server (tool/cli_smoke.dart). The runner is
+# also packed on its own (apiworkbench-cli-<version>-<os>-<arch> archives with
+# checksums, tool/package_cli.sh and .ps1). Releases are made by hand; when one
+# is published, the packages it lacks are attached.
 
 on:
   push:
@@ -116,6 +118,30 @@ jobs:
       - name: Smoke-run the command-line runner against a local server
         run: dart tool/cli_smoke.dart build/cli/${{ matrix.arch }}/bin/apiworkbench-cli
 
+      # The standalone archive, unpacked into an empty folder and run from
+      # another one: it must not depend on the build tree or the checkout.
+      - name: Pack the command-line runner on its own and run the archive
+        run: |
+          tool/package_cli.sh build/cli/${{ matrix.arch }} dist-cli
+          VERSION="$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')"
+          NAME="apiworkbench-cli-${VERSION}-linux-${{ matrix.arch }}"
+          (cd dist-cli && sha256sum -c "$NAME.tar.gz.sha256")
+          mkdir "$RUNNER_TEMP/cli-archive"
+          tar -xzf "dist-cli/$NAME.tar.gz" -C "$RUNNER_TEMP/cli-archive"
+          ls -lR "$RUNNER_TEMP/cli-archive"
+          for f in bin/apiworkbench-cli lib/libquickjs_ffi.so LICENSE README.txt; do
+            [ -f "$RUNNER_TEMP/cli-archive/$NAME/$f" ] || { echo "::error::$f is not in the archive"; exit 1; }
+          done
+          file "$RUNNER_TEMP/cli-archive/$NAME/bin/apiworkbench-cli" | grep "$ELF_MACHINE"
+          file "$RUNNER_TEMP/cli-archive/$NAME/lib/libquickjs_ffi.so" | grep "$ELF_MACHINE"
+          # Only glibc, so the container image needs nothing else.
+          for f in bin/apiworkbench-cli lib/libquickjs_ffi.so; do
+            extra="$(readelf -d "$RUNNER_TEMP/cli-archive/$NAME/$f" | grep NEEDED | grep -v -E 'lib(c|m|dl|pthread)\.so|ld-linux' || true)"
+            [ -z "$extra" ] || { echo "::error::$f needs more than glibc: $extra"; exit 1; }
+          done
+          cp tool/cli_smoke.dart "$RUNNER_TEMP/cli_smoke.dart"
+          (cd "$RUNNER_TEMP" && dart cli_smoke.dart "$RUNNER_TEMP/cli-archive/$NAME/bin/apiworkbench-cli")
+
       - name: Package tarball and .deb
         run: |
           tool/build_tarball.sh dist
@@ -184,6 +210,14 @@ jobs:
             dist/*.tar.gz
             dist/*.deb
             dist/*.deb.sha256
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-linux-${{ matrix.arch }}
+          path: |
+            dist-cli/*.tar.gz
+            dist-cli/*.tar.gz.sha256
           if-no-files-found: error
 
   windows:
@@ -292,6 +326,39 @@ jobs:
 
       - name: Smoke-run the command-line runner against a local server
         run: dart tool/cli_smoke.dart "build\cli\$env:ARCH\bin\apiworkbench-cli.exe"
+
+      # The standalone zip, unpacked into an empty folder and run from another
+      # one: it must not depend on the build tree or the checkout.
+      - name: Pack the command-line runner on its own and run the archive
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./tool/package_cli.ps1 -OutDir dist-cli
+          $version = ((Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value -split '\+')[0]
+          $name = "apiworkbench-cli-$version-windows-$env:ARCH"
+          $zip = (Resolve-Path "dist-cli\$name.zip").Path
+          $want = (Get-Content "$zip.sha256").Split(' ')[0]
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower() -ne $want) { throw 'the .sha256 does not match the zip' }
+          $extract = Join-Path $env:RUNNER_TEMP 'cli-archive'
+          if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
+          Expand-Archive -Path $zip -DestinationPath $extract
+          Get-ChildItem $extract -Recurse -File | ForEach-Object { $_.FullName.Substring($extract.Length) }
+          foreach ($f in 'bin\apiworkbench-cli.exe', 'lib\quickjs_ffi.dll', 'LICENSE', 'README.txt') {
+            if (-not (Test-Path (Join-Path $extract "$name\$f"))) { throw "$f is not in the zip" }
+          }
+          $fs = [IO.File]::OpenRead((Join-Path $extract "$name\bin\apiworkbench-cli.exe"))
+          try {
+            $br = New-Object IO.BinaryReader($fs)
+            $fs.Position = 0x3C
+            $fs.Position = $br.ReadInt32()
+            if ($br.ReadUInt32() -ne 0x4550) { throw 'apiworkbench-cli.exe is not a PE file' }
+            $m = $br.ReadUInt16()
+          } finally { $fs.Dispose() }
+          if ($m -ne [Convert]::ToUInt16($env:PE_MACHINE, 16)) { throw "the zip's apiworkbench-cli.exe is not $env:PE_MACHINE" }
+          Copy-Item tool\cli_smoke.dart $env:RUNNER_TEMP
+          Push-Location $env:RUNNER_TEMP
+          try {
+            dart cli_smoke.dart (Join-Path $extract "$name\bin\apiworkbench-cli.exe")
+          } finally { Pop-Location }
 
       # Dart start-up creates %APPDATA%\<CompanyName>\<ProductName>\apiworkbench
       # (path_provider, names from windows\runner\Runner.rc), which shows that
@@ -403,6 +470,14 @@ jobs:
           path: |
             dist/*.zip
             dist/*.msix
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-windows-${{ matrix.arch }}
+          path: |
+            dist-cli/*.zip
+            dist-cli/*.zip.sha256
           if-no-files-found: error
 
   snap:
@@ -782,6 +857,12 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
+          pattern: cli-*
+          path: assets
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
           pattern: distros-*
           path: assets
           merge-multiple: true
@@ -811,6 +892,16 @@ jobs:
             FILES="$FILES assets/ApiWorkbench-${VERSION}-$3.AppImage assets/apiworkbench-${VERSION}-$3.flatpak"
           done
           FILES="$FILES assets/apiworkbench-bin-${VERSION}-aur.tar.gz"
+          # The standalone command-line runner: one archive and checksum file
+          # per platform, and SHA256SUMS over the four archives.
+          CLI=""
+          for p in linux-x64 linux-arm64 windows-x64 windows-arm64; do
+            ext=tar.gz; case "$p" in windows-*) ext=zip ;; esac
+            CLI="$CLI apiworkbench-cli-${VERSION}-$p.$ext"
+          done
+          (cd assets && for a in $CLI; do sha256sum -c "$a.sha256"; done && sha256sum $CLI > SHA256SUMS && cat SHA256SUMS)
+          for a in $CLI; do FILES="$FILES assets/$a assets/$a.sha256"; done
+          FILES="$FILES assets/SHA256SUMS"
           ls -l assets
           ls -l $FILES
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
