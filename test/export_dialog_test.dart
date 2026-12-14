@@ -81,7 +81,7 @@ void main() {
           'Postman collection',
           'Postman environment',
           'Postman globals',
-          'OpenAPI 3.0',
+          'OpenAPI',
         ]) {
           expect(find.text(label), findsOneWidget, reason: label);
         }
@@ -103,12 +103,17 @@ void main() {
         expect(find.text('Environment'), findsOneWidget);
         expect(find.text('Staging'), findsOneWidget);
 
-        await tester.tap(find.text('OpenAPI 3.0'));
+        await tester.tap(find.text('OpenAPI'));
         await tester.pumpAndSettle();
         expect(find.text('Collection'), findsOneWidget);
         expect(find.text('File type'), findsOneWidget);
         expect(find.text('JSON'), findsOneWidget);
         expect(find.text('YAML'), findsOneWidget);
+        expect(find.text('Version'), findsOneWidget);
+        expect(find.text('3.0'), findsOneWidget);
+        await tester.ensureVisible(find.text('3.1'));
+        await tester.tap(find.text('3.1'));
+        await tester.pumpAndSettle();
         expect(
           find.text('Include current values'),
           findsNothing,
@@ -190,7 +195,7 @@ void main() {
     expect(find.textContaining('Nothing to export yet'), findsOneWidget);
     final export = find.widgetWithText(FilledButton, 'Export');
     expect(tester.widget<FilledButton>(export).onPressed, isNull);
-    await tester.tap(find.text('OpenAPI 3.0'));
+    await tester.tap(find.text('OpenAPI'));
     await tester.pumpAndSettle();
     expect(find.text('File type'), findsNothing, reason: 'tile is disabled');
     expect(tester.takeException(), isNull);
