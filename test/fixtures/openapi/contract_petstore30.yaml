@@ -1,0 +1,182 @@
+openapi: 3.0.3
+info:
+  title: Petstore (contract checks)
+  version: 1.0.0
+servers:
+  - url: https://petstore.test/v1
+  - url: http://localhost:8080/{basePath}
+    variables:
+      basePath: {default: v1}
+paths:
+  /pets:
+    get:
+      operationId: listPets
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, maximum: 100}}
+      responses:
+        "200":
+          description: A page of pets
+          headers:
+            X-Next:
+              description: Link to the next page
+              schema: {type: string, format: uri}
+            X-Rate-Limit:
+              required: true
+              schema: {type: integer, minimum: 0}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items: {$ref: "#/components/schemas/Pet"}
+                  total: {type: integer, minimum: 0}
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createPet
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Pet"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Pet"}
+        4XX:
+          $ref: "#/components/responses/Error"
+  /pets/mine:
+    get:
+      operationId: myPets
+      responses:
+        "200":
+          description: Mine
+          content:
+            application/json:
+              schema:
+                type: array
+                uniqueItems: true
+                items: {type: integer}
+  /pets/{petId}:
+    parameters:
+      - {name: petId, in: path, required: true, schema: {type: integer}}
+    get:
+      operationId: getPet
+      responses:
+        "200":
+          description: A pet
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Pet"}
+            application/xml:
+              schema: {$ref: "#/components/schemas/Pet"}
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deletePet
+      responses:
+        "204": {description: Deleted}
+  /animals/{id}:
+    get:
+      responses:
+        "200":
+          description: Dog or cat
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: "#/components/schemas/Dog"}
+                  - {$ref: "#/components/schemas/Cat"}
+                discriminator:
+                  propertyName: petType
+                  mapping:
+                    doggo: "#/components/schemas/Dog"
+  /categories/{id}:
+    get:
+      responses:
+        "200":
+          description: A category tree
+          content:
+            application/vnd.petstore+json:
+              schema: {$ref: "#/components/schemas/Category"}
+            text/plain:
+              schema: {type: string, maxLength: 10}
+  /files/{name}.{ext}:
+    get:
+      responses:
+        "200":
+          description: A file
+          content:
+            "*/*": {}
+components:
+  responses:
+    Error:
+      description: Something went wrong
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  schemas:
+    Pet:
+      type: object
+      required: [id, name, password]
+      properties:
+        id: {type: integer, format: int64, readOnly: true}
+        name: {type: string, minLength: 1, maxLength: 20}
+        tag: {type: string, nullable: true}
+        status: {type: string, enum: [available, pending, sold]}
+        born: {type: string, format: date}
+        price: {type: number, minimum: 0, exclusiveMinimum: true, multipleOf: 0.01}
+        photoUrls:
+          type: array
+          maxItems: 3
+          items: {type: string, format: uri}
+        owner: {$ref: "#/components/schemas/Owner"}
+        password: {type: string, writeOnly: true}
+        updated: {type: string, format: date-time}
+      additionalProperties: false
+    Owner:
+      type: object
+      required: [email]
+      properties:
+        email: {type: string, format: email}
+        id: {type: string, format: uuid}
+        # A 3.0 $ref ignores keywords beside it: this stays a plain Address.
+        address:
+          $ref: "#/components/schemas/Address"
+          required: [zip]
+    Address:
+      type: object
+      properties:
+        street: {type: string}
+        zip: {type: string, pattern: "^[0-9]{5}$"}
+    Dog:
+      type: object
+      required: [petType, bark]
+      properties:
+        petType: {type: string}
+        bark: {type: boolean}
+    Cat:
+      type: object
+      required: [petType, lives]
+      properties:
+        petType: {type: string}
+        lives: {type: integer, minimum: 1, maximum: 9}
+    Category:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1}
+        children:
+          type: array
+          items: {$ref: "#/components/schemas/Category"}
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: integer, format: int32}
+        message: {type: string}
