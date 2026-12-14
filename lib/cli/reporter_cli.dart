@@ -90,7 +90,9 @@ class CliReporter {
     final p = '$indent  ';
     _line('$indent${g.request} ${s.name}');
     if (s.skipped) {
-      _line('$p${a.dim('skipped: ${s.skipText}')}');
+      _line(
+        '$p${a.dim(s.skipReason == null ? 'skipped by a pre-request script' : 'skipped: ${s.skipReason}')}',
+      );
       return;
     }
     final flow = s.flow;

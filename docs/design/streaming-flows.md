@@ -135,9 +135,10 @@ opened. For gRPC the saved message is sent, and the call must end with OK
   HTTP. `pm.execution.skipRequest()` skips the request.
 - The test script chain runs after the flow, if the connection opened. It
   gets `pm.messages`: one entry for every message sent and received, in order,
-  each `{direction: 'sent' | 'received', data, event, time, json()}`. `event`
-  is the SSE event name (undefined elsewhere). `time` is a `Date`. `json()`
-  parses `data`. `pm.test` and `pm.expect` work as for HTTP.
+  each `{direction: 'sent' | 'received', data, event, binary, time,
+  json()}`. `event` is the SSE event name (undefined elsewhere). `binary`
+  marks a binary WebSocket frame, whose `data` is base64. `time` is a
+  `Date`. `json()` parses `data`. `pm.test` and `pm.expect` work as for HTTP.
 - These requests have no single response. Reading `pm.response` throws
   "pm.response is not available for WebSocket requests: read pm.messages
   instead" (with the right kind). Inside `pm.test` this fails only that test.

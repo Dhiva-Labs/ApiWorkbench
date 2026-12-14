@@ -179,7 +179,7 @@ class StepResult {
 
   bool get hasResponse => error == null && !skipped;
 
-  /// "skipped by a pre-request script", or the reason.
+  /// Why the request was skipped, as a sentence.
   String get skipText => skipReason ?? 'Skipped by a pre-request script.';
 
   /// Same rule as the app's runner: no transport or script error, every
