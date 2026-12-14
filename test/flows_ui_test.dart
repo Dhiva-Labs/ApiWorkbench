@@ -114,6 +114,20 @@ void main() {
     expect(flow.steps.first.text, 'ping');
     expect(tab.dirty, isTrue);
 
+    // Typing a time limit digit by digit is not fought by the minimum.
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Time limit (ms)'),
+      '5',
+    );
+    await tester.pump();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Time limit (ms)'),
+      '5000',
+    );
+    await tester.pump();
+    expect(FlowConfig.of(tab.request).timeoutMs, 5000);
+    expect(find.widgetWithText(TextField, '5000'), findsOneWidget);
+
     // Move the expect step up, then remove it.
     await tester.tap(find.byIcon(Icons.arrow_upward).last);
     await tester.pump();

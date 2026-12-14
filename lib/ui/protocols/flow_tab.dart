@@ -125,9 +125,11 @@ class _FlowTabState extends State<FlowTab> {
                 example: '60000',
                 number: true,
                 value: '${_flow.timeoutMs}',
+                // Only the upper bound while typing: the lower one would turn the
+                // first digit of 5000 into 100. Loading enforces it.
                 onChanged: (v) => _save(
                   () => _flow.timeoutMs = (int.tryParse(v) ?? 0).clamp(
-                    100,
+                    0,
                     maxTimeoutMs,
                   ),
                 ),
@@ -190,7 +192,11 @@ class _FlowTabState extends State<FlowTab> {
             count: steps.length,
             step: steps[i],
             kind: _kind,
-            result: i < results.length && !results[i].implicit
+            // After an edit the last run's results may no longer line up.
+            result:
+                i < results.length &&
+                    !results[i].implicit &&
+                    results[i].label == flowStepLabel(steps[i])
                 ? results[i]
                 : null,
             onChanged: _save,
