@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../models/models.dart';
 import '../services/data_files.dart';
+import '../services/flows/flow_engine.dart' show FlowStepResult, FlowStepState;
 import '../services/runner.dart';
 import '../services/scripting/script_engine.dart';
 import '../services/var_scopes.dart';
@@ -631,8 +632,25 @@ class _RunnerScreenState extends State<RunnerScreen> {
             r.assertions.where((a) => !a.pass).length +
             r.scriptTests.where((t) => !t.pass).length;
         final checks = r.assertions.length + r.scriptTests.length;
-        final method = httpMethodHelp(r.request.method);
-        final status = httpStatusHelp(res.error != null ? 0 : res.statusCode);
+        final flow = r.flow;
+        final http = r.request.kind == RequestKind.http;
+        final method = http
+            ? httpMethodHelp(r.request.method)
+            : (
+                title: r.request.kind.label,
+                message: flow == null
+                    ? 'A ${r.request.kind.label} request.'
+                    : 'A ${r.request.kind.label} request: it runs its flow, '
+                          'the steps in its Flow tab.',
+              );
+        final status = flow != null
+            ? (
+                title: flow.pass ? 'Flow passed' : 'Flow failed',
+                message:
+                    'How many of the flow\'s steps passed. A flow passes '
+                    'when it connects and every step passes in order.',
+              )
+            : httpStatusHelp(res.error != null ? 0 : res.statusCode);
         final scriptError = r.scriptError;
         return ExpansionTile(
           key: ObjectKey(r),
@@ -640,7 +658,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
           shape: const Border(),
           leading: HelpHover(
             r.skipped
-                ? 'A pre-request script skipped this request.'
+                ? (r.skipReason ?? 'A pre-request script skipped this request.')
                 : r.pass
                 ? 'Every test passed, or with no tests, the status was below '
                       '400.'
@@ -671,9 +689,9 @@ class _RunnerScreenState extends State<RunnerScreen> {
                 method.message,
                 title: method.title,
                 child: Text(
-                  r.request.method,
+                  requestBadge(r.request),
                   style: TextStyle(
-                    color: methodColor(r.request.method),
+                    color: requestBadgeColor(r.request),
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                   ),
@@ -702,6 +720,8 @@ class _RunnerScreenState extends State<RunnerScreen> {
                     ? 'skipped'
                     : res.error != null
                     ? 'error'
+                    : flow != null
+                    ? flow.summary
                     : res.statusCode} • '
                 '${res.durationMs} ms'
                 '${checks > 0 ? ' • ${checks - failedChecks}/$checks tests' : ''}',
@@ -714,9 +734,21 @@ class _RunnerScreenState extends State<RunnerScreen> {
           ),
           children: [
             if (r.skipped)
-              _detailLine('Skipped by a pre-request script.', Palette.textDim)
+              _detailLine(
+                r.skipReason ?? 'Skipped by a pre-request script.',
+                Palette.textDim,
+              )
             else if (res.error != null)
               _detailLine(res.error!, Palette.delete),
+            if (flow != null && !r.skipped)
+              for (final step in flow.steps)
+                _detailLine(_stepLine(step), switch (step.state) {
+                  FlowStepState.passed => Palette.get_,
+                  FlowStepState.failed => Palette.delete,
+                  FlowStepState.notRun => Palette.textDim,
+                }),
+            if (flow?.status != null)
+              _detailLine('gRPC status ${flow!.status}', Palette.textDim),
             // A failed pre-request script already shows as the error above.
             if (scriptError != null && !(res.error ?? '').contains(scriptError))
               _detailLine('Script error: $scriptError', Palette.delete),
@@ -734,15 +766,37 @@ class _RunnerScreenState extends State<RunnerScreen> {
                 '${t.error != null ? ' — ${t.error}' : ''}',
                 t.pass ? Palette.get_ : Palette.delete,
               ),
-            if (checks == 0 && res.error == null && !r.skipped)
+            if (checks == 0 && res.error == null && !r.skipped && flow == null)
               _detailLine(
                 'No tests on this request — judged by status code.',
+                Palette.textDim,
+              ),
+            if (flow != null && flow.steps.isEmpty && res.error == null)
+              _detailLine(
+                'No flow steps: passed because it connected.',
                 Palette.textDim,
               ),
           ],
         );
       },
     );
+  }
+
+  /// `✓ 2. Expect … — matched`, `– 3. Close (not run)`.
+  static String _stepLine(FlowStepResult s) {
+    final mark = switch (s.state) {
+      FlowStepState.passed => '✓',
+      FlowStepState.failed => '✗',
+      FlowStepState.notRun => '–',
+    };
+    final name = s.implicit ? s.label : '${s.index + 1}. ${s.label}';
+    if (s.state == FlowStepState.notRun) return '$mark $name (not run)';
+    // Like assertion lines, a step shows a short note, never a whole
+    // message body.
+    final note = s.message.length > 160
+        ? '${s.message.substring(0, 159)}…'
+        : s.message;
+    return note.isEmpty ? '$mark $name' : '$mark $name — $note';
   }
 
   Widget _detailLine(String text, Color color) => Padding(

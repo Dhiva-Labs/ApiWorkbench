@@ -8,6 +8,7 @@ import 'package:api_workbench/services/flows/flow_match.dart';
 import 'package:api_workbench/services/flows/flow_model.dart';
 import 'package:api_workbench/services/grpc/grpc.dart';
 import 'package:api_workbench/services/http_service.dart';
+import 'package:api_workbench/services/runner.dart';
 import 'package:api_workbench/services/scripting/engine_factory.dart';
 import 'package:api_workbench/services/scripting/script_engine.dart';
 import 'package:api_workbench/services/var_scopes.dart';
@@ -748,6 +749,58 @@ pm.test('welcome first', () => pm.expect(pm.messages[0].json().type).to.equal('w
       final r = await run(req, executor: RequestExecutor(http, engine: engine));
       expect(r.scriptTests, isEmpty);
       expect(r.pass, isFalse);
+    });
+  });
+
+  group('app runner', () {
+    test(
+      'runs flows, keeps step results without transcripts, lists skips',
+      () async {
+        final runner = RunnerService(http);
+        addTearDown(runner.dispose);
+        await runner.start(
+          requests: [
+            flowRequest(RequestKind.websocket, ws.url, [
+              send('ping'),
+              expectMsg(FlowMatch.equals, value: 'pong'),
+            ]),
+            RequestModel(name: 'Chat', kind: RequestKind.socketio, url: 'x'),
+            flowRequest(RequestKind.websocket, ws.url, [
+              send('ping'),
+              expectMsg(FlowMatch.equals, value: 'PONG', timeoutMs: 200),
+            ]),
+          ],
+        );
+        expect(runner.total, 3);
+        expect(runner.passed, 2);
+        final ok = runner.results[0];
+        expect(ok.pass, isTrue);
+        expect(ok.flow!.steps, hasLength(2));
+        expect(ok.flow!.transcript, isEmpty, reason: 'the runner keeps checks');
+        final skipped = runner.results[1];
+        expect(skipped.skipped, isTrue);
+        expect(skipped.skipReason, contains('Socket.IO'));
+        expect(runner.results[2].pass, isFalse);
+        // Flows stay out of the response times.
+        expect(runner.avgMs, 0);
+      },
+    );
+
+    test('Stop cancels a running flow', () async {
+      final runner = RunnerService(http);
+      addTearDown(runner.dispose);
+      final clock = Stopwatch()..start();
+      final run = runner.start(
+        requests: [
+          flowRequest(RequestKind.websocket, ws.url, [
+            expectMsg(FlowMatch.contains, value: 'never', timeoutMs: 20000),
+          ]),
+        ],
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      runner.stop();
+      await run;
+      expect(clock.elapsedMilliseconds, lessThan(5000));
     });
   });
 
