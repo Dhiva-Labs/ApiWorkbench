@@ -480,14 +480,57 @@ const httpMethods = [
   'OPTIONS',
 ];
 
-/// Declarative response tests, evaluated after every send.
+/// Declarative response tests, evaluated after every send. Saved by name,
+/// so new kinds go at the end and old names never change.
 enum AssertKind {
   statusEquals,
   bodyContains,
   jsonEquals,
   headerContains,
   timeBelow,
+  bodyMatches,
+  jsonExists,
+  jsonNotExists,
+  jsonType,
+  arrayLengthEquals,
+  arrayLengthAtLeast,
+  arrayLengthAtMost,
+  headerExists,
+  headerMatches,
+  jsonSchema,
+  matchesSpec,
 }
+
+/// The order the test editor offers the kinds in: related checks together.
+const assertKindMenu = [
+  AssertKind.statusEquals,
+  AssertKind.timeBelow,
+  AssertKind.bodyContains,
+  AssertKind.bodyMatches,
+  AssertKind.jsonEquals,
+  AssertKind.jsonExists,
+  AssertKind.jsonNotExists,
+  AssertKind.jsonType,
+  AssertKind.arrayLengthEquals,
+  AssertKind.arrayLengthAtLeast,
+  AssertKind.arrayLengthAtMost,
+  AssertKind.jsonSchema,
+  AssertKind.headerContains,
+  AssertKind.headerExists,
+  AssertKind.headerMatches,
+  AssertKind.matchesSpec,
+];
+
+/// The type names "JSON field type is" accepts, as JSON Schema names them.
+const jsonTypeNames = [
+  'string',
+  'number',
+  'integer',
+  'boolean',
+  'object',
+  'array',
+  'null',
+];
 
 extension AssertKindLabel on AssertKind {
   String get label => switch (this) {
@@ -496,11 +539,43 @@ extension AssertKindLabel on AssertKind {
     AssertKind.jsonEquals => 'JSON field equals',
     AssertKind.headerContains => 'Header contains',
     AssertKind.timeBelow => 'Time below (ms)',
+    AssertKind.bodyMatches => 'Body matches pattern',
+    AssertKind.jsonExists => 'JSON field exists',
+    AssertKind.jsonNotExists => 'JSON field does not exist',
+    AssertKind.jsonType => 'JSON field type is',
+    AssertKind.arrayLengthEquals => 'Array length equals',
+    AssertKind.arrayLengthAtLeast => 'Array length at least',
+    AssertKind.arrayLengthAtMost => 'Array length at most',
+    AssertKind.headerExists => 'Header exists',
+    AssertKind.headerMatches => 'Header matches pattern',
+    AssertKind.jsonSchema => 'Matches JSON schema',
+    AssertKind.matchesSpec => 'Matches the OpenAPI spec',
   };
 
   /// Whether this kind uses the target field (JSON path / header name).
-  bool get hasTarget =>
-      this == AssertKind.jsonEquals || this == AssertKind.headerContains;
+  bool get hasTarget => switch (this) {
+    AssertKind.statusEquals ||
+    AssertKind.bodyContains ||
+    AssertKind.timeBelow ||
+    AssertKind.bodyMatches ||
+    AssertKind.matchesSpec => false,
+    _ => true,
+  };
+
+  /// Whether the target is a header name (else a JSON path).
+  bool get targetIsHeader =>
+      this == AssertKind.headerContains ||
+      this == AssertKind.headerExists ||
+      this == AssertKind.headerMatches;
+
+  /// Whether this kind uses the expected field.
+  bool get hasExpected => switch (this) {
+    AssertKind.jsonExists ||
+    AssertKind.jsonNotExists ||
+    AssertKind.headerExists ||
+    AssertKind.matchesSpec => false,
+    _ => true,
+  };
 }
 
 class AssertionModel {
@@ -539,11 +614,51 @@ class AssertionModel {
 }
 
 class AssertionResult {
-  AssertionResult(this.assertion, this.pass, this.message);
+  AssertionResult(
+    this.assertion,
+    this.pass,
+    this.message, {
+    this.details = const [],
+    this.moreDetails = 0,
+    this.moreAtLeast = false,
+  }) : skipped = false;
+
+  /// A check that could not run, such as a contract check without a spec:
+  /// neither passed nor failed. [pass] is true so it never fails a run, and
+  /// it does not count as a check either (see [ranChecks]).
+  AssertionResult.skipped(this.assertion, this.message)
+    : pass = true,
+      skipped = true,
+      details = const [],
+      moreDetails = 0,
+      moreAtLeast = false;
 
   final AssertionModel assertion;
   final bool pass;
+  final bool skipped;
+
+  /// What it found, or why it failed or was skipped.
   final String message;
+
+  /// The first problems a schema or contract check found, one per line.
+  final List<String> details;
+
+  /// Problems found beyond [details]; with [moreAtLeast] there may be more
+  /// still (the check stopped counting).
+  final int moreDetails;
+  final bool moreAtLeast;
+
+  /// [details], then a line saying how many more there are.
+  List<String> get detailLines => [
+    ...details,
+    if (moreDetails > 0)
+      'and ${moreAtLeast ? 'at least ' : ''}$moreDetails more',
+  ];
+
+  /// The results that ran: skipped ones left out. With none, a response
+  /// passes by its status, as one without checks does.
+  static Iterable<AssertionResult> ranChecks(Iterable<AssertionResult> all) =>
+      all.where((a) => !a.skipped);
 }
 
 /// Colour theme family.
@@ -1154,11 +1269,13 @@ class CollectionModel {
     Map<String, FolderMeta>? folders,
     this.untrusted = false,
     this.openApiSource,
+    Map<String, String>? libraries,
   }) : id = id ?? newId(),
        requests = requests ?? [],
        variables = variables ?? [],
        auth = auth ?? AuthConfig(),
-       folders = folders ?? {};
+       folders = folders ?? {},
+       libraries = libraries ?? {};
 
   String id;
   String name;
@@ -1194,6 +1311,11 @@ class CollectionModel {
   /// else, and for collections saved before it existed.
   Map<String, dynamic>? openApiSource;
 
+  /// Shared script code, name → JavaScript source, that the collection's
+  /// scripts load with `pm.require('name')` (CommonJS: the library sets
+  /// `module.exports`). Code like the scripts: it runs only when they may.
+  Map<String, String> libraries;
+
   Map<String, String> get variableMap => kvMap(variables);
 
   /// Folder paths from the root down to [folder]: 'a/b' → ['a', 'a/b'].
@@ -1220,6 +1342,7 @@ class CollectionModel {
       },
     if (untrusted) 'untrusted': true,
     'openApiSource': ?openApiSource,
+    if (libraries.isNotEmpty) 'libraries': Map.of(libraries),
   };
 
   factory CollectionModel.fromJson(Map<String, dynamic> j) => CollectionModel(
@@ -1242,7 +1365,19 @@ class CollectionModel {
     openApiSource: j['openApiSource'] is Map<String, dynamic>
         ? Map.of(j['openApiSource'] as Map<String, dynamic>)
         : null,
+    libraries: _libraries(j['libraries']),
   );
+
+  /// Libraries as [toJson] wrote them; entries that are not a name and its
+  /// code are left out, so an odd value cannot break loading.
+  static Map<String, String> _libraries(Object? raw) => {
+    if (raw is Map)
+      for (final e in raw.entries)
+        if (e.key is String &&
+            (e.key as String).trim().isNotEmpty &&
+            e.value is String)
+          e.key as String: e.value as String,
+  };
 }
 
 class EnvironmentModel {

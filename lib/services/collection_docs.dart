@@ -245,6 +245,14 @@ class DocBuilder {
     final auth = _authBlock('Auth', c.auth);
     if (auth != null) blocks.add(auth);
     _scripts(c.preRequestScript, c.testScript);
+    // Names only: the code stays in the collection.
+    if (c.libraries.isNotEmpty) {
+      blocks.add(
+        DocBullets([
+          for (final n in c.libraries.keys) m(n),
+        ], label: 'Script libraries'),
+      );
+    }
     _variables();
     final out = blocks;
     blocks = saved;
@@ -467,7 +475,15 @@ class DocBuilder {
         const ['Check', 'Target', 'Expected'],
         [
           for (final a in r.assertions)
-            [a.kind.label, a.kind.hasTarget ? m(a.target) : '', m(a.expected)],
+            [
+              a.kind.label,
+              a.kind.hasTarget ? m(a.target) : '',
+              !a.kind.hasExpected
+                  ? ''
+                  : a.kind == AssertKind.jsonSchema
+                  ? m(_oneLine(a.expected))
+                  : m(a.expected),
+            ],
         ],
         off: {
           for (var i = 0; i < r.assertions.length; i++)
@@ -475,6 +491,12 @@ class DocBuilder {
         },
       ),
     );
+  }
+
+  /// A schema on one line, cut short: the table shows what is checked.
+  static String _oneLine(String s) {
+    final t = s.trim().replaceAll(RegExp(r'\s+'), ' ');
+    return t.length <= 120 ? t : '${t.substring(0, 117)}...';
   }
 
   // -- WebSocket, Socket.IO, MQTT, SSE and gRPC -----------------------------

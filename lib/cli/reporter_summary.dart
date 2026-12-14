@@ -36,6 +36,14 @@ String renderSummary(RunReport r, {Iterable<String> secrets = const []}) {
   b.writeln('| Requests | ${r.sent.length} | ${r.requestsFailed} |');
   b.writeln('| Assertions | ${r.assertionsTotal} | ${r.assertionsFailed} |');
   b.writeln('| Tests | ${r.testsTotal} | ${r.testsFailed} |');
+  if (r.assertionsSkipped > 0) {
+    b.writeln();
+    b.writeln(
+      '${r.assertionsSkipped} assertion'
+      '${r.assertionsSkipped == 1 ? ' was' : 's were'} skipped (neither '
+      'passed nor failed), such as contract checks without an OpenAPI spec.',
+    );
+  }
   if (r.hasFlows) {
     b.writeln('| Flow steps | ${r.flowStepsTotal} | ${r.flowStepsFailed} |');
   }

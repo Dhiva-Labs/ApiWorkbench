@@ -344,6 +344,26 @@ void main() {
       expect(noPath.check(got('{}')).problem, contains('JSON path'));
     });
 
+    test('a JSON schema check, reusing the Tests tab schema check', () {
+      const schema =
+          '{"type": "object", "required": ["type"], '
+          '"properties": {"type": {"const": "ready"}}}';
+      final step = expectMsg(FlowMatch.jsonSchema, value: schema);
+      expect(hit(step, '{"type": "ready", "id": 1}'), isTrue);
+      expect(hit(step, '{"type": "busy"}'), isFalse);
+      expect(hit(step, '{"id": 1}'), isFalse);
+      expect(hit(step, 'not json'), isFalse);
+      expect(flowStepLabel(step), 'Expect message matching a JSON schema');
+      final bad = PreparedExpect(
+        expectMsg(FlowMatch.jsonSchema, value: '{"type": '),
+        const {},
+      );
+      expect(
+        bad.check(got('{}')).problem,
+        contains('JSON schema is not valid'),
+      );
+    });
+
     test('grpc status names and numbers', () {
       expect(grpcStatusCode('OK'), 0);
       expect(grpcStatusCode('not_found'), 5);

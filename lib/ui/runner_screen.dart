@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../services/assertions.dart' show wantsContract;
 import '../services/data_files.dart';
 import '../services/flows/flow_engine.dart' show FlowStepResult, FlowStepState;
 import '../services/runner.dart';
@@ -51,6 +52,9 @@ class _RunnerScreenState extends State<RunnerScreen> {
   /// Keep what scripts and captures change (Postman's "Keep variable
   /// values"); off, the run works on copies that are thrown away.
   bool _keepValues = true;
+
+  /// Check every response against the collection's OpenAPI spec.
+  bool _checkSpec = false;
 
   /// A data file chosen from disk; it replaces the pasted text.
   DataFile? _file;
@@ -179,12 +183,18 @@ class _RunnerScreenState extends State<RunnerScreen> {
     _delayCtrl.text = '$delayMs';
     _intervalCtrl.text = '$intervalS';
     final keep = _keepValues;
+    final checkSpec = _checkSpec;
+    final collection = state.collectionById(widget.collectionId);
+    final contract = checkSpec || widget.requests.any(wantsContract)
+        ? await state.specs.forCollection(collection)
+        : null;
+    if (!mounted || _runner.running) return;
     _runner.start(
       requests: widget.requests,
       scopes: keep
           ? state.scopesFor(widget.collectionId)
           : _isolatedScopes(state),
-      collection: state.collectionById(widget.collectionId),
+      collection: collection,
       iterations: iterations,
       delayBetween: Duration(milliseconds: delayMs),
       repeatEvery: _recurring ? Duration(seconds: intervalS) : null,
@@ -194,6 +204,8 @@ class _RunnerScreenState extends State<RunnerScreen> {
       onResult: keep
           ? (result, scopes) => state.absorb(scopes, result)
           : (result, _) => state.console.addLines(result.logs),
+      contract: contract,
+      checkContract: checkSpec,
     );
   }
 
@@ -334,6 +346,42 @@ class _RunnerScreenState extends State<RunnerScreen> {
                       padding: EdgeInsets.only(right: 6),
                       child: Text(
                         'Keep variable values',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          HelpHover(
+            'Check every response against the collection\'s OpenAPI spec: '
+            'the status is documented, the content type and headers fit, '
+            'and the body matches the schema. Uses the spec the collection '
+            'was imported from, or the spec file chosen on a test. Without '
+            'one the check is skipped.',
+            title: 'Check every response against the spec',
+            example: 'Catch a field the server renamed',
+            child: InkWell(
+              onTap: running
+                  ? null
+                  : () => setState(() => _checkSpec = !_checkSpec),
+              borderRadius: BorderRadius.circular(6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Checkbox(
+                    value: _checkSpec,
+                    onChanged: running
+                        ? null
+                        : (v) => setState(() => _checkSpec = v ?? false),
+                  ),
+                  const Flexible(
+                    child: Padding(
+                      padding: EdgeInsets.only(right: 6),
+                      child: Text(
+                        'Check every response against the spec',
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 13),
                       ),
@@ -631,7 +679,10 @@ class _RunnerScreenState extends State<RunnerScreen> {
         final failedChecks =
             r.assertions.where((a) => !a.pass).length +
             r.scriptTests.where((t) => !t.pass).length;
-        final checks = r.assertions.length + r.scriptTests.length;
+        // Skipped assertions (no spec for a contract check) are not counted.
+        final checks =
+            AssertionResult.ranChecks(r.assertions).length +
+            r.scriptTests.length;
         final flow = r.flow;
         final http = r.request.kind == RequestKind.http;
         final method = http
@@ -755,10 +806,19 @@ class _RunnerScreenState extends State<RunnerScreen> {
             if (res.error == null)
               for (final a in r.assertions)
                 _detailLine(
-                  '${a.pass ? '✓' : '✗'} ${a.assertion.kind.label}'
+                  '${a.skipped
+                      ? '○'
+                      : a.pass
+                      ? '✓'
+                      : '✗'} ${a.assertion.kind.label}'
                   '${a.assertion.kind.hasTarget ? ' ${a.assertion.target}' : ''}'
-                  ' — ${a.message}',
-                  a.pass ? Palette.get_ : Palette.delete,
+                  ' — ${a.skipped ? 'skipped: ' : ''}${a.message}'
+                  '${[for (final d in a.detailLines) '\n    $d'].join()}',
+                  a.skipped
+                      ? Palette.textDim
+                      : a.pass
+                      ? Palette.get_
+                      : Palette.delete,
                 ),
             for (final t in r.scriptTests)
               _detailLine(

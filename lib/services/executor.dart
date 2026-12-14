@@ -3,6 +3,7 @@ import 'assertions.dart';
 import 'auth/auth.dart';
 import 'captures.dart';
 import 'console_events.dart';
+import 'contract_check.dart';
 import 'flows/flow_engine.dart';
 import 'flows/flow_model.dart';
 import 'flows/flow_transports.dart';
@@ -11,7 +12,7 @@ import 'net_config.dart' show createIoClient;
 import 'protocols/sse_connection.dart';
 import 'protocols/websocket_connection.dart';
 import 'request_builder.dart'
-    show FileReadPolicy, RequestBuildException, substituteVars;
+    show FileReadPolicy, RequestBuildException, buildUrl, substituteVars;
 import 'scripting/script_engine.dart';
 import 'scripting/script_trust.dart';
 import 'var_scopes.dart';
@@ -31,6 +32,8 @@ class ExecContext {
     this.runScripts = true,
     this.record = true,
     this.onAuthUpdated,
+    this.contract,
+    this.checkContract = false,
   });
 
   final VarScopes scopes;
@@ -52,6 +55,14 @@ class ExecContext {
   /// An auth scheme stored new settings (e.g. a refreshed OAuth token) on
   /// the request's or its parent's auth.
   final void Function()? onAuthUpdated;
+
+  /// The OpenAPI document "Matches the OpenAPI spec" checks use, or why
+  /// there is none; null skips those checks.
+  final ContractSpec? contract;
+
+  /// Check every response against [contract], with or without such a
+  /// check on the request.
+  final bool checkContract;
 }
 
 class ExecResult {
@@ -99,7 +110,8 @@ class ExecResult {
     if (response.error != null || scriptError != null) return false;
     final f = flow;
     if (f != null) return f.pass && scriptTests.every((t) => t.pass);
-    if (assertions.isEmpty && scriptTests.isEmpty) {
+    // Skipped checks (a contract check without a spec) do not count.
+    if (AssertionResult.ranChecks(assertions).isEmpty && scriptTests.isEmpty) {
       return response.statusCode < 400;
     }
     return assertions.every((a) => a.pass) && scriptTests.every((t) => t.pass);
@@ -191,6 +203,7 @@ class RequestExecutor {
             info: info,
             sendRequest: sendFromScript,
             timeoutMs: settings.scriptTimeoutMs,
+            libraries: col?.libraries ?? const {},
           ),
         );
         logs.addAll(out.logs);
@@ -274,6 +287,7 @@ class RequestExecutor {
             info: info,
             sendRequest: sendFromScript,
             timeoutMs: settings.scriptTimeoutMs,
+            libraries: col?.libraries ?? const {},
           ),
         );
         logs.addAll(out.logs);
@@ -284,7 +298,11 @@ class RequestExecutor {
       }
     }
 
-    final assertions = evaluateAssertions(working, res);
+    final assertions = evaluateAssertions(
+      working,
+      res,
+      context: _checkContext(working, ctx),
+    );
     if (res.error == null && working.captures.isNotEmpty) {
       ctx.scopes.capture(captureValues(working.captures, res));
     }
@@ -299,6 +317,25 @@ class RequestExecutor {
       visualizer: visualizer,
     );
   }
+}
+
+/// What the checks of [r] need: for a contract check, the URL as sent
+/// (variables resolved; the request's, not where a redirect led) and the
+/// document.
+CheckContext _checkContext(RequestModel r, ExecContext ctx) {
+  if (!ctx.checkContract && !wantsContract(r)) return const CheckContext();
+  var url = '';
+  try {
+    url = buildUrl(r, ctx.scopes.resolve()).toString();
+  } catch (_) {
+    // The send reported it; the check falls back to the final URL.
+  }
+  return CheckContext(
+    method: r.method,
+    url: url,
+    spec: ctx.contract,
+    checkEveryResponse: ctx.checkContract,
+  );
 }
 
 extension on RequestExecutor {
@@ -421,6 +458,7 @@ extension on RequestExecutor {
             timeoutMs: http.settings.scriptTimeoutMs,
             protocol: working.kind.label,
             messages: [for (final m in flow.messages) m.toScript()],
+            libraries: ctx.collection?.libraries ?? const {},
           ),
         );
         logs.addAll(out.logs);

@@ -47,6 +47,7 @@ class ScriptContext {
     this.timeoutMs = 10000,
     this.protocol,
     this.messages,
+    this.libraries = const {},
   });
 
   final ScriptPhase phase;
@@ -75,6 +76,9 @@ class ScriptContext {
   /// Test phase of those requests: `pm.messages`, each
   /// `{direction, data, event, binary, time}` (time in epoch ms).
   final List<Map<String, Object?>>? messages;
+
+  /// The collection's script libraries, name → source, for `pm.require`.
+  final Map<String, String> libraries;
 }
 
 /// A `pm.test` result.

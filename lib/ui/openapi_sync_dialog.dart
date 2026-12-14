@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -177,6 +178,8 @@ class _SyncDialogState extends State<_SyncDialog> {
       }
       return;
     }
+    // A copy of the spec, for "Matches the OpenAPI spec" checks.
+    unawaited(state.specs.keep(bundle.sha256, bundle.document));
     // Open tabs without unsaved changes show the synced version.
     final touched = {
       for (final i in plan.items)

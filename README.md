@@ -49,6 +49,13 @@ codebase for **Linux, Windows, macOS, Android and iOS**.
   have a timeout and no file system access. Scripts of an imported
   collection run only once you allow them: the first send or run that would
   run them asks first.
+- **Script libraries** — code a collection's scripts share, kept in the
+  collection (collection settings → Libraries) and loaded with
+  `pm.require('name')` (or `'@scope/name'`): CommonJS `module.exports`,
+  loaded once per script run, libraries may require each other. They are the
+  collection's code, so they run only when its scripts may. Workspace exports
+  and version history keep them; a Postman export leaves them out and says
+  so.
 - **Folders** — collections show a folder tree; run, load-test or import into
   any collection or folder from its menu.
 - **Collection variables** — `{{variables}}` scoped to a collection; the
@@ -103,10 +110,20 @@ codebase for **Linux, Windows, macOS, Android and iOS**.
   beyond the 64 KB preview, save the body to a file, copy-to-clipboard.
 - **Examples** — save a response as an example of its request; examples are
   listed under the request in the collection tree and can be edited.
-- **Tests (assertions)** — per-request checks that run after every send:
-  status equals, body contains, JSON field equals (dot/bracket path like
-  `data.items[0].id`), header contains, response time below N ms. Results
-  show in the response panel's Tests tab.
+- **Tests (assertions)** — per-request checks that run after every send,
+  no code needed: status equals, body contains, body matches a pattern
+  (regular expression, `/…/i` for flags), JSON field equals, exists, does not
+  exist or is of a type (dot/bracket path like `data.items[0].id`), array
+  length equals / at least / at most, header contains, exists or matches a
+  pattern, response time below N ms, matches a JSON schema you paste in
+  (2020-12), and matches the OpenAPI spec (status, content type, headers and
+  body). Results show in the response panel's Tests tab, with the first
+  problems a schema or spec check found.
+- **OpenAPI contract checks** — "Matches the OpenAPI spec" checks a response
+  against the spec the collection was imported or synced from (the app keeps
+  a copy of it in its data folder), or a spec file you choose for the
+  collection. The collection runner can check every response against it.
+  Without a spec the check is skipped, never passed.
 - **Collection runner** — run a whole collection (or a single request)
   sequentially for 1–100 iterations with an optional delay, live pass/fail
   list, and latency stats (avg / min / max).
@@ -262,6 +279,16 @@ Options follow Newman:
 - Files: file bodies and form-data files are read from `--working-dir`
   (default: the current folder), where relative paths start. Files outside
   it are refused unless you pass `--insecure-file-read`.
+- OpenAPI contract: `--openapi spec.yaml` is the spec "Matches the OpenAPI
+  spec" tests use (read from the working directory like body files; an
+  OpenAPI file you run is its own spec), and `--contract` checks every
+  response against it. Without a spec those checks are reported as skipped,
+  with the reason, and a request then passes or fails by its other tests or
+  its status.
+
+```sh
+apiworkbench-cli run shop.json -e staging.json --openapi openapi.yaml --contract
+```
 
 The runner runs the scripts of the collection you give it; only the app asks
 before running scripts from an imported collection.

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
 import '../models/models.dart';
+import '../services/assertions.dart' show wantsContract;
 import '../services/cookie_store.dart';
 import '../services/executor.dart';
 import '../services/flows/flow_model.dart' show runsAsFlow;
@@ -13,6 +14,7 @@ import '../services/scripting/script_engine.dart';
 import '../services/scripting/script_trust.dart';
 import '../services/secret_store.dart';
 import '../services/sound_service.dart';
+import '../services/spec_store.dart';
 import '../services/storage.dart';
 import '../services/var_scopes.dart';
 import '../services/version_history.dart';
@@ -76,6 +78,9 @@ class AppState extends ChangeNotifier {
   late final RequestExecutor executor = RequestExecutor(http, engine: scripts);
   late final PersistentCookieJar cookies = PersistentCookieJar(_storage);
   late final CollectionHistory collectionHistory = CollectionHistory(_storage);
+
+  /// The OpenAPI specs "Matches the OpenAPI spec" checks use.
+  late final SpecStore specs = SpecStore(_storage);
 
   /// Every exchange and script line, for the console panel.
   final ConsoleLog console = ConsoleLog();
@@ -324,6 +329,13 @@ class AppState extends ChangeNotifier {
         target.variables.add(v);
         variables++;
       }
+      // Libraries the target lacks come along; being imported code, they
+      // make it ask before scripts run, like imported scripts do.
+      for (final e in c.libraries.entries) {
+        if (target.libraries.containsKey(e.key)) continue;
+        target.libraries[e.key] = e.value;
+        target.untrusted = true;
+      }
     }
     _persistCollections();
     return (requests: requests, variables: variables);
@@ -492,12 +504,16 @@ class AppState extends ChangeNotifier {
     final scopes = scopesFor(tab.sourceCollectionId);
     final ExecResult result;
     try {
+      final contract = wantsContract(tab.request)
+          ? await specs.forCollection(collection)
+          : null;
       result = await executor.execute(
         tab.request,
         ExecContext(
           scopes: scopes,
           collection: collection,
           tabId: tab.id,
+          contract: contract,
           onAuthUpdated: () {
             if (collection != null) _storage.saveCollections(collections);
             tab.dirty = true;

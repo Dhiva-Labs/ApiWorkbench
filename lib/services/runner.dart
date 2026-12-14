@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
 import 'console_events.dart';
+import 'contract_check.dart';
 import 'executor.dart';
 import 'http_service.dart';
 import 'scripting/script_engine.dart';
@@ -77,7 +78,8 @@ class RunResult {
     if (response.error != null || scriptError != null) return false;
     final f = flow;
     if (f != null) return f.pass && scriptTests.every((t) => t.pass);
-    if (assertions.isEmpty && scriptTests.isEmpty) {
+    // Skipped checks (a contract check without a spec) do not count.
+    if (AssertionResult.ranChecks(assertions).isEmpty && scriptTests.isEmpty) {
       return response.statusCode < 400;
     }
     return assertions.every((a) => a.pass) && scriptTests.every((t) => t.pass);
@@ -135,6 +137,8 @@ class RunnerService extends ChangeNotifier {
     Duration? repeatEvery, // recurring mode: iterate forever until stopped
     List<Map<String, String>>? dataRows, // per-iteration variable overrides
     void Function(ExecResult result, VarScopes scopes)? onResult,
+    ContractSpec? contract, // for "Matches the OpenAPI spec"
+    bool checkContract = false, // ... on every response
   }) async {
     if (_disposed || _starting || requests.isEmpty) return;
     _starting = true;
@@ -173,6 +177,8 @@ class RunnerService extends ChangeNotifier {
             source: 'runner',
             iteration: currentIteration - 1,
             iterationCount: repeatEvery == null ? iterations : 0,
+            contract: contract,
+            checkContract: checkContract,
           ),
         );
         if (!running || _disposed || generation != _generation) break;

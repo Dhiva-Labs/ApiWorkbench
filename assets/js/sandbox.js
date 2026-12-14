@@ -1538,6 +1538,44 @@ function getChai() {
 }
 
 // ---------------------------------------------------------------------------
+// pm.require: the collection's own script libraries (CommonJS)
+
+let libraries = Object.create(null); // name → source, from init(ctx)
+const libraryCache = Object.create(null); // name → module, for this run
+
+function requireLibrary(name) {
+  if (typeof name !== 'string') throw new TypeError('pm.require: the library name must be a string');
+  if (hasOwn(libraryCache, name)) return libraryCache[name].exports;
+  if (!hasOwn(libraries, name)) {
+    const names = Object.keys(libraries);
+    throw new Error(
+      "pm.require('" + name + "'): this collection has no library named '" + name + "'. " +
+        (names.length
+          ? 'Its libraries: ' + names.join(', ') + '.'
+          : 'It has no libraries; add them in the collection settings, under Libraries.') +
+        ' Use require() for bundled modules such as lodash.',
+    );
+  }
+  let factory;
+  try {
+    factory = new Function('module', 'exports', 'require', String(libraries[name]) + '\n');
+  } catch (e) {
+    throw new Error("pm.require('" + name + "'): the library does not compile: " + (e && e.message ? e.message : String(e)));
+  }
+  // Cached before it runs, so libraries that require each other get the
+  // exports so far instead of looping.
+  const module = { exports: {}, id: name };
+  libraryCache[name] = module;
+  try {
+    factory.call(module.exports, module, module.exports, requireModule);
+  } catch (e) {
+    delete libraryCache[name];
+    throw e;
+  }
+  return module.exports;
+}
+
+// ---------------------------------------------------------------------------
 // chai-postman: pm.response.to.have.status(200) and friends
 
 function bodyText(o) {
@@ -2039,9 +2077,7 @@ function installGlobals(info, req) {
         S.visualizer = null;
       },
     },
-    require(name) {
-      throw new Error("pm.require('" + name + "'): package libraries are not supported; use require() for the bundled modules");
-    },
+    require: requireLibrary,
   };
   Object.defineProperty(pm, 'expect', { enumerable: true, get: () => getChai().expect });
   if (S.protocol) {
@@ -2193,6 +2229,7 @@ function init(ctx) {
     data: obj(v.data),
     local: obj(v.local),
   };
+  libraries = Object.assign(Object.create(null), ctx.libraries || {});
   cookieList = new PropertyList(Cookie, ctx.cookies || [], false);
   response = ctx.response ? new Response(ctx.response) : undefined;
   S.protocol = typeof ctx.protocol === 'string' && ctx.protocol ? ctx.protocol : null;

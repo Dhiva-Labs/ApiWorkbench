@@ -6,6 +6,7 @@ import 'dart:convert';
 import '../../models/models.dart';
 import '../assertions.dart' show jsonAtPath, jsonPathFound;
 import '../captures.dart';
+import '../contract_check.dart' show InlineSchema;
 import '../request_builder.dart' show substituteVars;
 import 'flow_model.dart';
 
@@ -100,6 +101,14 @@ class PreparedExpect {
         invalid = 'The regular expression "$value" is not valid: ${e.message}';
       }
     }
+    if (match == FlowMatch.jsonSchema) {
+      final s = InlineSchema.parse(value);
+      if (s.error != null) {
+        invalid = 'The JSON schema is not valid: ${s.error}';
+      } else {
+        _schema = s;
+      }
+    }
     if (match.usesPath && path.isEmpty) {
       invalid = 'Enter the JSON path to check, such as data.items[0].id.';
     }
@@ -110,6 +119,7 @@ class PreparedExpect {
   final String path;
   final String event;
   RegExp? _regex;
+  InlineSchema? _schema;
 
   /// Why this step can never match, or null.
   String? invalid;
@@ -151,6 +161,14 @@ bool matchMessage(PreparedExpect e, String data) {
       final json = _tryJson(data);
       if (identical(json, _notJson)) return false;
       return jsonPathFound(jsonAtPath(json, e.path));
+    case FlowMatch.jsonSchema:
+      final schema = e._schema;
+      if (schema == null) return false;
+      final json = _tryJson(data);
+      if (identical(json, _notJson)) return false;
+      return schema.contract!
+          .validateValue(json, schema.schema, path: 'message', maxViolations: 1)
+          .isEmpty;
   }
 }
 

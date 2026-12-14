@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import '../models/models.dart';
+import 'assertions.dart' show bodyPatternLimit;
 import 'auth_secrets.dart';
+import 'contract_check.dart' show InlineSchema;
 
 /// The schema URL Postman writes into `info.schema` of a v2.1 collection.
 const postmanCollectionSchema =
@@ -151,6 +153,17 @@ PostmanExport buildPostmanCollection(
             'were written into the requests\' test scripts, since Postman '
             'only has scripts.',
       if (stats.secretsLeftOut > 0) secretsLeftOutNote(stats.secretsLeftOut),
+      if (stats.contractChecks > 0)
+        '${stats.contractChecks} "Matches the OpenAPI spec" test(s) were left '
+            'out: Postman has no check against an OpenAPI document.',
+      if (stats.assertionsLeftOut > 0)
+        '${stats.assertionsLeftOut} test(s) were left out because they are '
+            'incomplete (no header name, path, number or valid pattern).',
+      if (c.libraries.isNotEmpty)
+        '${c.libraries.length} script librar'
+            '${c.libraries.length == 1 ? 'y was' : 'ies were'} left out '
+            '(${c.libraries.keys.join(', ')}): a Postman collection has no '
+            'place for them, so pm.require() calls will not find them.',
     ],
   );
 }
@@ -226,6 +239,13 @@ class _Stats {
   int assertions = 0;
   int captures = 0;
   int secretsLeftOut = 0;
+
+  /// Tests that could not be written as script code (an empty pattern, a
+  /// schema that does not parse, ...).
+  int assertionsLeftOut = 0;
+
+  /// "Matches the OpenAPI spec" tests, which Postman has no equivalent of.
+  int contractChecks = 0;
 }
 
 /// A folder in the tree being built; [entries] keeps requests and
@@ -577,6 +597,10 @@ String _testScript(RequestModel r, _Stats stats) {
     if (block != null) {
       blocks.add(block);
       stats.assertions++;
+    } else if (a.kind == AssertKind.matchesSpec) {
+      stats.contractChecks++;
+    } else {
+      stats.assertionsLeftOut++;
     }
   }
   for (final e in r.captures.entries) {
@@ -646,7 +670,119 @@ String? _assertion(AssertionModel a) {
               'Response time is below $ms ms',
               'pm.expect(pm.response.responseTime).to.be.below($ms);',
             );
+    case AssertKind.bodyMatches:
+      final re = _regExp(want);
+      return re == null
+          ? null
+          : test(
+              'Body matches $want',
+              'pm.expect(pm.response.text().slice(0, $bodyPatternLimit))'
+                  '.to.match($re);',
+            );
+    case AssertKind.jsonExists:
+    case AssertKind.jsonNotExists:
+      final path = a.target.trim();
+      if (path.isEmpty) return null;
+      final exists = a.kind == AssertKind.jsonExists;
+      return test(
+        '$path ${exists ? 'exists' : 'does not exist'}',
+        'pm.expect(${_jsonLookup(path)}).to.${exists ? 'not.' : ''}'
+            'equal(undefined);',
+      );
+    case AssertKind.jsonType:
+      final types = [
+        for (final t in want.split(RegExp(r'[,|]')))
+          if (jsonTypeNames.contains(t.trim().toLowerCase()))
+            t.trim().toLowerCase(),
+      ];
+      if (types.isEmpty) return null;
+      final path = a.target.trim();
+      return test(
+        '${path.isEmpty ? 'Body' : path} is ${types.join(' or ')}',
+        'const value = ${_jsonLookup(path)};\n'
+            '  const type = value === null ? "null" : Array.isArray(value) '
+            '? "array" : typeof value;\n'
+            '  pm.expect(${_js(types.join(','))}.split(",").some((t) => '
+            't === type || (t === "integer" && Number.isInteger(value))))'
+            '.to.equal(true);',
+      );
+    case AssertKind.arrayLengthEquals:
+    case AssertKind.arrayLengthAtLeast:
+    case AssertKind.arrayLengthAtMost:
+      final n = int.tryParse(want.trim());
+      if (n == null || n < 0) return null;
+      final path = a.target.trim();
+      final (words, chain) = switch (a.kind) {
+        AssertKind.arrayLengthAtLeast => ('at least', 'lengthOf.at.least'),
+        AssertKind.arrayLengthAtMost => ('at most', 'lengthOf.at.most'),
+        _ => ('', 'lengthOf'),
+      };
+      return test(
+        '${path.isEmpty ? 'Body' : path} has $words${words.isEmpty ? '' : ' '}'
+            '$n item(s)',
+        'pm.expect(${_jsonLookup(path)}).to.be.an("array").with.$chain($n);',
+      );
+    case AssertKind.headerExists:
+      final name = a.target.trim();
+      if (name.isEmpty) return null;
+      return test(
+        'Header $name is present',
+        'pm.response.to.have.header(${_js(name)});',
+      );
+    case AssertKind.headerMatches:
+      final name = a.target.trim();
+      final re = _regExp(want);
+      if (name.isEmpty || re == null) return null;
+      return test(
+        'Header $name matches $want',
+        'pm.expect(String(pm.response.headers.get(${_js(name)})))'
+            '.to.match($re);',
+      );
+    case AssertKind.jsonSchema:
+      final schema = InlineSchema.parse(want);
+      if (schema.error != null) return null;
+      final path = a.target.trim();
+      return test(
+        '${path.isEmpty ? 'Body' : path} matches the JSON schema',
+        'pm.expect(${_jsonLookup(path)}).to.have.jsonSchema('
+            '${jsonEncode(schema.schema)});',
+      );
+    case AssertKind.matchesSpec:
+      // Postman has no check against an OpenAPI document.
+      return null;
   }
+}
+
+/// [source] as a JavaScript RegExp expression: `/a+/i` keeps its flags.
+/// Null when it is empty or does not compile.
+String? _regExp(String source) {
+  if (source.isEmpty) return null;
+  var pattern = source;
+  var flags = '';
+  final m = RegExp(r'^/(.*)/([imsu]*)$', dotAll: true).firstMatch(source);
+  if (m != null && m.group(1)!.isNotEmpty) {
+    pattern = m.group(1)!;
+    flags = m.group(2)!;
+  }
+  try {
+    RegExp(pattern);
+  } on FormatException {
+    return null;
+  }
+  return 'new RegExp(${_js(pattern)}${flags.isEmpty ? '' : ', ${_js(flags)}'})';
+}
+
+/// The value at [path] in the JSON body, or `undefined` when the path
+/// breaks (never a TypeError).
+String _jsonLookup(String path) {
+  final keys = [
+    for (final m in RegExp(r'([^.\[\]]+)|\[(\d+)\]').allMatches(path))
+      m.group(1) != null ? _js(m.group(1)!) : m.group(2)!,
+  ];
+  if (keys.isEmpty) return 'pm.response.json()';
+  return '[${keys.join(', ')}].reduce((o, k) => o !== null && '
+      'typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k) '
+      '? o[k] : undefined, pm.response.json())';
 }
 
 String? _capture(String name, String source) {

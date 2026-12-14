@@ -157,9 +157,11 @@ class _ResponseViewState extends State<ResponseView> {
       );
     }
     final tests = results;
-    final testCount = tests.length + scriptTests.length;
+    // Skipped assertions (a contract check without a spec) are not counted.
+    final ran = AssertionResult.ranChecks(tests);
+    final testCount = ran.length + scriptTests.length;
     final testsPassed =
-        tests.where((t) => t.pass).length +
+        ran.where((t) => t.pass).length +
         scriptTests.where((t) => t.pass).length;
     final testsOk = testsPassed == testCount && scriptError == null;
     final tabCount = visualizer == null ? 6 : 7;
@@ -362,20 +364,35 @@ class _ResponseViewState extends State<ResponseView> {
       itemCount: tests.length,
       itemBuilder: (_, i) {
         final t = tests[i];
-        final color = t.pass ? Palette.get_ : Palette.delete;
+        final color = t.skipped
+            ? Palette.textDim
+            : t.pass
+            ? Palette.get_
+            : Palette.delete;
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               HelpHover(
-                t.pass
+                t.skipped
+                    ? 'This check could not run, so it neither passed nor '
+                          'failed. The line below says why.'
+                    : t.pass
                     ? 'This check passed on this response.'
                     : 'This check failed. The line below says what came back '
                           'instead.',
-                title: t.pass ? 'Passed' : 'Failed',
+                title: t.skipped
+                    ? 'Skipped'
+                    : t.pass
+                    ? 'Passed'
+                    : 'Failed',
                 child: Icon(
-                  t.pass ? Icons.check_circle : Icons.cancel,
+                  t.skipped
+                      ? Icons.remove_circle_outline
+                      : t.pass
+                      ? Icons.check_circle
+                      : Icons.cancel,
                   size: 17,
                   color: color,
                 ),
@@ -397,6 +414,18 @@ class _ResponseViewState extends State<ResponseView> {
                       t.message,
                       style: TextStyle(fontSize: 12, color: color),
                     ),
+                    for (final d in t.detailLines)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 10, top: 2),
+                        child: SelectableText(
+                          d,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: color,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),

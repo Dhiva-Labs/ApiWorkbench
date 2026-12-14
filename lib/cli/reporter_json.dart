@@ -31,7 +31,10 @@ Map<String, Object?> reportToJson(RunReport r) {
       },
       'requests': counts(r.sent.length, r.requestsFailed),
       'tests': counts(r.testsTotal, r.testsFailed),
-      'assertions': counts(r.assertionsTotal, r.assertionsFailed),
+      'assertions': {
+        ...counts(r.assertionsTotal, r.assertionsFailed),
+        if (r.assertionsSkipped > 0) 'skipped': r.assertionsSkipped,
+      },
       'flowSteps': counts(r.flowStepsTotal, r.flowStepsFailed),
       'receivedBytes': r.receivedBytes,
       'responseTimeMs': {'average': r.avgMs, 'min': r.minMs, 'max': r.maxMs},
@@ -116,6 +119,10 @@ Map<String, Object?> _flow(FlowReport f) => {
 
 Map<String, Object?> _check(CheckOutcome c) => {
   'name': c.name,
+  // A skipped check never fails a run (like a skipped request), so it
+  // reads as passed; "skipped" tells the two apart.
   'passed': c.pass,
+  if (c.skipped) 'skipped': true,
   if (c.message.isNotEmpty) 'message': c.message,
+  if (c.details.isNotEmpty) 'details': c.details,
 };

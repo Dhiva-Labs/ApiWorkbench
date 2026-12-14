@@ -2,14 +2,34 @@ import '../services/console_events.dart';
 
 /// One declarative assertion or one `pm.test`, with its outcome.
 class CheckOutcome {
-  const CheckOutcome(this.name, this.pass, this.message);
+  const CheckOutcome(
+    this.name,
+    this.pass,
+    this.message, {
+    this.skipped = false,
+    this.details = const [],
+  });
 
   /// "Status equals", "JSON field equals data.id", or the test's name.
   final String name;
+
+  /// True for a skipped check too, which never fails a run.
   final bool pass;
+
+  /// Neither passed nor failed: a contract check without a spec, or
+  /// `pm.test.skip`. [message] says why.
+  final bool skipped;
 
   /// Why it failed or what it found; may be empty.
   final String message;
+
+  /// The first problems a schema or contract check found, and how many
+  /// more there are.
+  final List<String> details;
+
+  /// [message] with [details] under it, one per line.
+  String get fullMessage =>
+      details.isEmpty ? message : [message, ...details].join('\n');
 }
 
 /// One step of a WebSocket, SSE or gRPC flow, with its outcome.
@@ -192,7 +212,10 @@ class StepResult {
     if (f != null) {
       return f.steps.every((s) => s.pass) && tests.every((t) => t.pass);
     }
-    if (assertions.isEmpty && tests.isEmpty) return status < 400;
+    // Skipped assertions (a contract check without a spec) do not count.
+    if (assertions.every((a) => a.skipped) && tests.isEmpty) {
+      return status < 400;
+    }
     return assertions.every((a) => a.pass) && tests.every((t) => t.pass);
   }
 
@@ -205,7 +228,7 @@ class StepResult {
       out.add(Failure('ScriptError', scriptError!));
     }
     for (final a in assertions.where((a) => !a.pass)) {
-      out.add(Failure('AssertionError', a.name, detail: a.message));
+      out.add(Failure('AssertionError', a.name, detail: a.fullMessage));
     }
     for (final f in flow?.steps ?? const <FlowStepOutcome>[]) {
       if (f.state == 'failed') {
@@ -285,9 +308,16 @@ class RunReport {
   /// Whether any request of the run was a flow.
   bool get hasFlows => steps.any((s) => s.flow != null);
 
-  int get assertionsTotal => steps.fold(0, (n, s) => n + s.assertions.length);
+  /// Assertions that ran: skipped ones (a contract check without a spec)
+  /// are counted apart, in [assertionsSkipped].
+  int get assertionsTotal =>
+      steps.fold(0, (n, s) => n + s.assertions.where((a) => !a.skipped).length);
   int get assertionsFailed =>
       steps.fold(0, (n, s) => n + s.assertions.where((a) => !a.pass).length);
+
+  /// Assertions that could not run (a contract check without a spec).
+  int get assertionsSkipped =>
+      steps.fold(0, (n, s) => n + s.assertions.where((a) => a.skipped).length);
 
   int get receivedBytes => steps.fold(0, (n, s) => n + s.sizeBytes);
 

@@ -31,7 +31,15 @@ extension FlowStepKindInfo on FlowStepKind {
 ///
 /// A new check type is a value here plus a case in `matchMessage`
 /// (flow_match.dart); the Flow tab lists every value.
-enum FlowMatch { any, contains, equals, regex, jsonEquals, jsonExists }
+enum FlowMatch {
+  any,
+  contains,
+  equals,
+  regex,
+  jsonEquals,
+  jsonExists,
+  jsonSchema,
+}
 
 extension FlowMatchInfo on FlowMatch {
   String get label => switch (this) {
@@ -41,6 +49,7 @@ extension FlowMatchInfo on FlowMatch {
     FlowMatch.regex => 'Matches regex',
     FlowMatch.jsonEquals => 'JSON field equals',
     FlowMatch.jsonExists => 'JSON field exists',
+    FlowMatch.jsonSchema => 'Matches JSON schema',
   };
 
   /// Uses [FlowStep.path] (a JSON path).
@@ -276,6 +285,7 @@ String flowStepLabel(FlowStep s) {
         FlowMatch.regex => 'message matching /${_clip(s.value)}/',
         FlowMatch.jsonEquals => 'JSON ${s.path.trim()} = "${_clip(s.value)}"',
         FlowMatch.jsonExists => 'JSON ${s.path.trim()} to exist',
+        FlowMatch.jsonSchema => 'message matching a JSON schema',
       };
       return 'Expect$on $what';
     case FlowStepKind.wait:

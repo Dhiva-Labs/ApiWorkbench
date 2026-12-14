@@ -7,12 +7,21 @@ import 'package:flutter/foundation.dart';
 import '../models/models.dart';
 import 'assertions.dart';
 import 'captures.dart';
+import 'contract_check.dart';
 import 'http_service.dart';
 import 'load_log.dart';
 import 'private_dir.dart';
 import 'redact.dart';
 
 export 'load_log.dart';
+
+/// Load tests skip "Matches the OpenAPI spec", with this reason.
+const _noContract = CheckContext(
+  spec: ContractSpec.missing(
+    'Contract checks are not run in load tests; run the collection to '
+    'check responses against the spec.',
+  ),
+);
 
 /// Fixed-size latency histogram: memory stays constant however many requests
 /// are recorded (1 ms resolution < 1 s, 10 ms < 10 s, 100 ms < 130 s).
@@ -408,10 +417,16 @@ class LoadTestService extends ChangeNotifier {
     // A stop cancels in-flight requests; don't count those as failures.
     if (stopping && res.error != null) return false;
 
-    final assertions = evaluateAssertions(step.request, res);
+    // Contract checks are skipped here: a load test measures the server,
+    // and checking every response against a spec would slow the test.
+    final assertions = evaluateAssertions(
+      step.request,
+      res,
+      context: _noContract,
+    );
     final pass =
         res.error == null &&
-        (assertions.isNotEmpty
+        (AssertionResult.ranChecks(assertions).isNotEmpty
             ? assertions.every((a) => a.pass)
             : res.statusCode < 400);
     final mask = _stepRedactors[index];

@@ -143,6 +143,13 @@ CollectionDiff diffCollections(CollectionModel before, CollectionModel after) {
     _variableLines(before.variables, after.variables),
   );
   _folderChanges(col, before.folders, after.folders);
+  for (final name in {...before.libraries.keys, ...after.libraries.keys}) {
+    scalar(
+      'Library $name',
+      before.libraries[name] ?? '',
+      after.libraries[name] ?? '',
+    );
+  }
 
   // Order matters to people who run a collection top to bottom.
   final common = [
