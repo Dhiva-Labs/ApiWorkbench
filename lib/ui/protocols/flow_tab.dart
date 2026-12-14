@@ -447,6 +447,7 @@ class _StepCard extends StatelessWidget {
               label: switch (m) {
                 FlowMatch.regex => 'Regular expression',
                 FlowMatch.contains => 'Text',
+                FlowMatch.jsonSchema => 'JSON schema',
                 _ => 'Expected value',
               },
               help: switch (m) {
@@ -457,11 +458,17 @@ class _StepCard extends StatelessWidget {
                 FlowMatch.jsonEquals =>
                   'The value at the path. Text is compared as it is; numbers, '
                       'true, false, null, lists and objects as JSON.',
+                FlowMatch.jsonSchema =>
+                  'A JSON Schema (2020-12) as JSON or YAML that the whole '
+                      'message must match, as for the HTTP test "Matches '
+                      'JSON schema".',
                 _ => 'The whole message, exactly (or the same JSON).',
               },
               example: switch (m) {
                 FlowMatch.regex => r'^tick \d+$',
                 FlowMatch.jsonEquals => 'ready',
+                FlowMatch.jsonSchema =>
+                  '{"type": "object", "required": ["id"]}',
                 _ => 'pong',
               },
               value: step.value,
