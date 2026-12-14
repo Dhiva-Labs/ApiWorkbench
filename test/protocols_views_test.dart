@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:api_workbench/models/models.dart';
+import 'package:api_workbench/services/flows/flow_model.dart';
 import 'package:api_workbench/services/protocols/mqtt_connection.dart';
 import 'package:api_workbench/services/protocols/socketio_connection.dart';
 import 'package:api_workbench/services/protocols/sse_connection.dart';
@@ -97,7 +98,14 @@ void main() {
   });
 
   final kinds = {
-    RequestKind.websocket: ['Message', 'Params', 'Headers', 'Settings'],
+    RequestKind.websocket: [
+      'Message',
+      'Params',
+      'Headers',
+      'Settings',
+      'Flow',
+      'Scripts',
+    ],
     RequestKind.socketio: ['Emit', 'Listen', 'Handshake', 'Params', 'Headers'],
     RequestKind.mqtt: [
       'Connection',
@@ -106,7 +114,14 @@ void main() {
       'Last will',
       'Headers',
     ],
-    RequestKind.sse: ['Params', 'Headers', 'Body', 'Settings'],
+    RequestKind.sse: [
+      'Params',
+      'Headers',
+      'Body',
+      'Settings',
+      'Flow',
+      'Scripts',
+    ],
   };
   final sizes = {
     '320x568': const Size(320, 568),
@@ -117,6 +132,22 @@ void main() {
   // Editors with plenty of saved content, long text and every optional
   // section switched on.
   final long = 'A fairly long value that has to wrap or be cut: ' * 4;
+  // A flow with every kind of step and long values.
+  Map<String, dynamic> busyFlow(RequestKind kind) => FlowConfig(
+    steps: [
+      for (final k in FlowStepKind.values)
+        if (k.supports(kind))
+          FlowStep(
+            kind: k,
+            text: '{"op": "$long"}',
+            match: FlowMatch.jsonEquals,
+            path: 'data.items[0].$long',
+            value: long,
+            event: kind == RequestKind.sse ? long : '',
+            captures: {'token': 'body.$long'},
+          ),
+    ],
+  ).toJson();
   final busy = <RequestKind, Map<String, dynamic>>{
     RequestKind.websocket: WebSocketSettings(
       subprotocols: long,
@@ -128,7 +159,7 @@ void main() {
         for (var i = 0; i < 4; i++)
           SavedMessage(name: 'Saved message number $i $long', body: long),
       ],
-    ).toJson(),
+    ).toJson()..['flow'] = busyFlow(RequestKind.websocket),
     RequestKind.socketio: SocketIoSettings(
       auth: '{"token": "$long"}',
       catchAll: false,
@@ -159,7 +190,8 @@ void main() {
           MqttSubscription(topic: 'sensors/$i/$long', qos: i % 3),
       ],
     ).toJson(),
-    RequestKind.sse: SseSettings(showComments: true).toJson(),
+    RequestKind.sse: SseSettings(showComments: true).toJson()
+      ..['flow'] = busyFlow(RequestKind.sse),
   };
   for (final kind in busy.keys) {
     for (final entry in sizes.entries) {
