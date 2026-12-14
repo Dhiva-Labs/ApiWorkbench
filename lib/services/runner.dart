@@ -48,6 +48,8 @@ class RunResult {
     this.scriptTests = const [],
     this.scriptError,
     this.skipped = false,
+    this.skipReason,
+    this.flow,
   });
 
   final RequestModel request;
@@ -57,13 +59,24 @@ class RunResult {
   final List<ScriptTestResult> scriptTests;
   final String? scriptError;
   final bool skipped;
+
+  /// Why the request was skipped when no script asked for it (Socket.IO
+  /// and MQTT requests).
+  final String? skipReason;
+
+  /// Step results of a WebSocket, SSE or gRPC request (no transcript: the
+  /// runner keeps checks, not messages).
+  final FlowResult? flow;
   final DateTime at;
 
   /// Success = transport worked, no script failed, every check passed, and
-  /// — when the request defines no checks — the status is not 4xx/5xx.
+  /// — when the request defines no checks — the status is not 4xx/5xx. A
+  /// flow passes when every step and script test passed.
   bool get pass {
     if (skipped) return true;
     if (response.error != null || scriptError != null) return false;
+    final f = flow;
+    if (f != null) return f.pass && scriptTests.every((t) => t.pass);
     if (assertions.isEmpty && scriptTests.isEmpty) {
       return response.statusCode < 400;
     }
@@ -100,15 +113,18 @@ class RunnerService extends ChangeNotifier {
   int total = 0;
   int passed = 0;
   int _totalMs = 0;
+  int _timed = 0; // requests counted in the times
   int minMs = 0;
   int maxMs = 0;
   int get failed => total - passed;
-  int get avgMs => total == 0 ? 0 : _totalMs ~/ total;
+  int get avgMs => _timed == 0 ? 0 : _totalMs ~/ _timed;
 
-  /// Runs [requests]. Variables come from [scopes] (live: script and
-  /// capture writes land in the environment, collection and globals, like
-  /// Postman's "keep variable values") or, without scopes, from a copy of
-  /// [vars] that the run may change.
+  /// Runs [requests]: HTTP requests are sent, WebSocket, SSE and gRPC
+  /// requests run their flows, and Socket.IO and MQTT requests are listed
+  /// as skipped with the reason. Variables come from [scopes] (live:
+  /// script and capture writes land in the environment, collection and
+  /// globals, like Postman's "keep variable values") or, without scopes,
+  /// from a copy of [vars] that the run may change.
   Future<void> start({
     required List<RequestModel> requests,
     Map<String, String> vars = const {},
@@ -120,7 +136,6 @@ class RunnerService extends ChangeNotifier {
     List<Map<String, String>>? dataRows, // per-iteration variable overrides
     void Function(ExecResult result, VarScopes scopes)? onResult,
   }) async {
-    requests = requests.where((r) => r.kind == RequestKind.http).toList();
     if (_disposed || _starting || requests.isEmpty) return;
     _starting = true;
     final generation = ++_generation;
@@ -130,7 +145,7 @@ class RunnerService extends ChangeNotifier {
     final runScopes = scopes ?? VarScopes(session: {...vars});
     running = true;
     results.clear();
-    total = passed = _totalMs = minMs = maxMs = 0;
+    total = passed = _totalMs = _timed = minMs = maxMs = 0;
     currentIteration = 0;
     notifyListeners();
 
@@ -172,13 +187,20 @@ class RunnerService extends ChangeNotifier {
           scriptTests: exec.scriptTests,
           scriptError: exec.scriptError,
           skipped: exec.skipped,
+          skipReason: exec.skipReason,
+          flow: exec.flow?.withoutTranscript(),
           at: DateTime.now(),
         );
         total++;
         if (result.pass) passed++;
-        _totalMs += res.durationMs;
-        if (total == 1 || res.durationMs < minMs) minMs = res.durationMs;
-        if (res.durationMs > maxMs) maxMs = res.durationMs;
+        // A stream has no single response time: flows stay out of the
+        // times, as skipped requests do.
+        if (exec.flow == null && !exec.skipped) {
+          _timed++;
+          _totalMs += res.durationMs;
+          if (_timed == 1 || res.durationMs < minMs) minMs = res.durationMs;
+          if (res.durationMs > maxMs) maxMs = res.durationMs;
+        }
         if (results.length == maxResults) results.removeAt(0);
         results.add(result);
         notifyListeners();
@@ -228,6 +250,7 @@ class RunnerService extends ChangeNotifier {
     if (!running) return;
     running = false;
     _http.cancel('runner-$_runId');
+    _executor.cancelFlow('runner-$_runId', 'Stopped.');
     notifyListeners();
   }
 

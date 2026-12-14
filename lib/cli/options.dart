@@ -197,7 +197,9 @@ ArgParser _runParser() => ArgParser(usageLineLength: 88)
   ..addOption(
     'timeout-request',
     valueHelp: 'ms',
-    help: 'Give up on a request after this long (default: the app\'s limits).',
+    help:
+        'Give up on a request after this long (default: the app\'s limits; '
+        'for a WebSocket, SSE or gRPC flow, its own time limit).',
   )
   ..addFlag(
     'bail',
@@ -369,6 +371,13 @@ Scripts:
   The pre-request and test scripts of the collection you run are run. (The
   app asks before it first runs scripts from an imported collection; here
   you choose the file yourself.)
+
+WebSocket, SSE and gRPC requests:
+  These run their flow: the steps in the request's Flow tab (send, expect,
+  wait, close, expect status), each reported as a check. A request without
+  steps passes when it connects. --timeout-request limits the whole flow.
+  Only the request's own scripts run for them, not collection or folder
+  scripts. Socket.IO and MQTT requests are reported as skipped.
 
 Summary:
   -r summary writes a Markdown job summary (totals, failed checks, duration).

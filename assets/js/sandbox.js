@@ -4,7 +4,9 @@
  * The host (lib/services/scripting/js_session.dart) loads this file as a
  * CommonJS-style module once per run and drives it:
  *
- *   init(ctx)            request, response, variables and info as JSON
+ *   init(ctx)            request, response, variables and info as JSON;
+ *                        for WebSocket, SSE and gRPC requests also their
+ *                        kind (`protocol`) and, in test scripts, `messages`
  *   begin(origin)        before each script
  *   track(promise)       the script itself, wrapped in an async function
  *   poll()               variable writes, queued pm.sendRequest calls and
@@ -43,6 +45,7 @@ const S = {
   timerSeq: 0,
   dynamic: {},
   initial: null,
+  protocol: null,
 };
 
 const LOG_LIMIT = 1000;
@@ -1886,6 +1889,29 @@ function sendRequest(req, callback) {
 
 let pm = null;
 let response;
+let streamMessages;
+
+/** One entry of pm.messages (a WebSocket, SSE or gRPC flow's transcript). */
+function streamMessage(m) {
+  const out = {
+    direction: String(m.direction),
+    data: m.data === undefined || m.data === null ? '' : String(m.data),
+    event: m.event === undefined || m.event === null ? undefined : String(m.event),
+    binary: !!m.binary,
+    time: new Date(Number(m.time) || 0),
+  };
+  Object.defineProperty(out, 'json', {
+    enumerable: false,
+    value: function () {
+      try {
+        return JSON.parse(this.data);
+      } catch (e) {
+        throw new Error('The message is not valid JSON: ' + e.message);
+      }
+    },
+  });
+  return out;
+}
 
 function makeExecution(info) {
   const location = [info.collectionName || '', info.requestName || ''].filter(Boolean);
@@ -2018,6 +2044,19 @@ function installGlobals(info, req) {
     },
   };
   Object.defineProperty(pm, 'expect', { enumerable: true, get: () => getChai().expect });
+  if (S.protocol) {
+    // Streaming requests have messages, not one response: say so rather
+    // than fail on `undefined`.
+    const kind = S.protocol;
+    Object.defineProperty(pm, 'response', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        throw new Error('pm.response is not available for ' + kind + ' requests: read pm.messages instead');
+      },
+    });
+    if (streamMessages) pm.messages = streamMessages;
+  }
   pm.cookies.jar = () => ({
     get(url, name, cb) {
       if (typeof cb === 'function') cb(null, cookieList.get(name));
@@ -2156,6 +2195,8 @@ function init(ctx) {
   };
   cookieList = new PropertyList(Cookie, ctx.cookies || [], false);
   response = ctx.response ? new Response(ctx.response) : undefined;
+  S.protocol = typeof ctx.protocol === 'string' && ctx.protocol ? ctx.protocol : null;
+  streamMessages = Array.isArray(ctx.messages) ? ctx.messages.map(streamMessage) : undefined;
   const req = new Request(ctx.request || {});
   S.initial = snapshot(req);
   installGlobals(ctx.info || {}, req);

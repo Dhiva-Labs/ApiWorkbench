@@ -45,6 +45,8 @@ class ScriptContext {
     this.responseCookies = const [],
     this.sendRequest,
     this.timeoutMs = 10000,
+    this.protocol,
+    this.messages,
   });
 
   final ScriptPhase phase;
@@ -65,6 +67,14 @@ class ScriptContext {
   /// host can't send (then the script gets an error).
   final Future<ResponseData> Function(RequestModel request)? sendRequest;
   final int timeoutMs;
+
+  /// The kind of a WebSocket, SSE or gRPC request ("WebSocket"); null for
+  /// HTTP. Such requests have no `pm.response`.
+  final String? protocol;
+
+  /// Test phase of those requests: `pm.messages`, each
+  /// `{direction, data, event, binary, time}` (time in epoch ms).
+  final List<Map<String, Object?>>? messages;
 }
 
 /// A `pm.test` result.

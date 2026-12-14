@@ -176,7 +176,14 @@ void main() {
       expect(cfg.message, contains('"tags": ['));
       expect(cfg.message, contains('"scores": {'));
 
-      for (final tab in ['Metadata (1)', 'Proto', 'Settings', 'Message']) {
+      for (final tab in [
+        'Metadata (1)',
+        'Proto',
+        'Settings',
+        'Flow',
+        'Scripts',
+        'Message',
+      ]) {
         final label = find.descendant(
           of: find.byType(TabBar),
           matching: find.text(tab),

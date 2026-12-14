@@ -34,11 +34,18 @@ int collectionScriptCount(CollectionModel c) {
   return n;
 }
 
+/// Whether the collection's and folders' scripts run for [r]: only for
+/// HTTP requests. WebSocket, SSE and gRPC requests run their own scripts
+/// only (as in Postman), so a collection-level HTTP test such as
+/// `pm.response.to.have.status(200)` never fails them.
+bool collectionScriptsApply(RequestModel r) => r.kind == RequestKind.http;
+
 /// Whether sending [r] from [c] would run at least one script: the
-/// collection's, a folder's on the request's path, or the request's own.
+/// collection's, a folder's on the request's path (HTTP requests only, see
+/// [collectionScriptsApply]), or the request's own.
 bool requestHasScripts(RequestModel r, CollectionModel? c) {
   if (_has(r.preRequestScript) || _has(r.testScript)) return true;
-  if (c == null) return false;
+  if (c == null || !collectionScriptsApply(r)) return false;
   if (_has(c.preRequestScript) || _has(c.testScript)) return true;
   for (final path in CollectionModel.folderChain(r.folder)) {
     final f = c.folders[path];

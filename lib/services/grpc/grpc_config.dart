@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../../models/models.dart';
+import '../request_builder.dart' show substituteVars;
 import 'descriptors.dart';
 import 'proto_parser.dart';
 import 'well_known.dart';
@@ -101,8 +102,40 @@ class GrpcConfig {
   static GrpcConfig of(RequestModel request) =>
       GrpcConfig.fromJson(request.protocolConfig);
 
-  /// Writes these settings into [request].
-  void saveTo(RequestModel request) => request.protocolConfig = toJson();
+  /// The keys these settings own in `protocolConfig`. Other keys (the
+  /// request's flow) belong to others and are kept by [saveTo].
+  static const ownKeys = {
+    'service',
+    'method',
+    'source',
+    'protoPaths',
+    'importPaths',
+    'protoText',
+    'metadata',
+    'message',
+    'tls',
+    'verify',
+    'deadlineMs',
+    'emitDefaults',
+  };
+
+  /// Writes these settings into [request], keeping the keys others own.
+  void saveTo(RequestModel request) => request.protocolConfig = {
+    for (final e in request.protocolConfig.entries)
+      if (!ownKeys.contains(e.key)) e.key: e.value,
+    ...toJson(),
+  };
+
+  /// The enabled metadata rows with variables filled in; keys lower-cased,
+  /// as HTTP/2 wants them.
+  Map<String, String> resolvedMetadata(Map<String, String> vars) => {
+    for (final m in metadata)
+      if (m.enabled && m.key.trim().isNotEmpty)
+        substituteVars(m.key.trim(), vars).toLowerCase(): substituteVars(
+          m.effective,
+          vars,
+        ),
+  };
 }
 
 /// Name given to pasted .proto text.
@@ -113,18 +146,24 @@ const pastedProtoName = 'pasted.proto';
 /// in its parent folders, then in [importPaths]; the well-known types are
 /// built in.
 ///
+/// [readable] decides where files may be read from: it gets each path
+/// before it is read and returns the path to read, or throws (the CLI's
+/// working-directory rule). By default every path may be read.
+///
 /// Throws [ProtoSchemaException] for syntax and schema errors, and
 /// [FileSystemException] for unreadable files.
 Future<DescriptorPool> loadProtoFiles(
   List<String> paths, {
   List<String> importPaths = const [],
   String text = '',
+  String Function(String path)? readable,
 }) async {
   final parsed = <String, ProtoFile>{};
   final dirs = <String, String>{}; // file name → its folder on disk
   final queue = <ProtoFile>[];
 
   Future<void> add(String name, String path) async {
+    if (readable != null) path = readable(path);
     final source = await File(path).readAsString();
     final file = parseProto(source, name: name);
     parsed[name] = file;

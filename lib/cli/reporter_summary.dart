@@ -36,6 +36,9 @@ String renderSummary(RunReport r, {Iterable<String> secrets = const []}) {
   b.writeln('| Requests | ${r.sent.length} | ${r.requestsFailed} |');
   b.writeln('| Assertions | ${r.assertionsTotal} | ${r.assertionsFailed} |');
   b.writeln('| Tests | ${r.testsTotal} | ${r.testsFailed} |');
+  if (r.hasFlows) {
+    b.writeln('| Flow steps | ${r.flowStepsTotal} | ${r.flowStepsFailed} |');
+  }
 
   final rows = <List<String>>[];
   for (final s in r.steps.where((s) => !s.pass)) {

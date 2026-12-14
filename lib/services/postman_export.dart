@@ -78,9 +78,16 @@ PostmanExport buildPostmanCollection(
 
   for (final r in c.requests) {
     if (r.kind != RequestKind.http) {
+      // Its flow (protocolConfig['flow']) goes with it: Postman has no such
+      // steps either.
+      final flow = r.protocolConfig['flow'];
+      final steps = flow is Map && flow['steps'] is List
+          ? (flow['steps'] as List).length
+          : 0;
       skipped.add(
-        '${r.kind.label} request "${r.name}": the Postman collection format '
-        'has no ${r.kind.label} requests.',
+        '${r.kind.label} request "${r.name}"'
+        '${steps == 0 ? '' : ' and its ${steps == 1 ? '1-step' : '$steps-step'} flow'}'
+        ': the Postman collection format has no ${r.kind.label} requests.',
       );
       continue;
     }
