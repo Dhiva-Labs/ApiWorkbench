@@ -62,7 +62,9 @@ void main() {
       out: out,
       err: err,
       engineFactory: engine ?? () => null,
-      env: const {},
+      // Unicode glyphs on every platform (Windows Terminal sets this), so
+      // the expectations below hold on Windows too.
+      env: const {'WT_SESSION': 'test'},
       isTerminal: false,
     );
     return (code: code, out: '$out', err: '$err');
