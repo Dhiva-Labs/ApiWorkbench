@@ -9,6 +9,8 @@ import '../../theme.dart';
 import '../help_tip.dart';
 import '../kv_editor.dart';
 import '../request/params_tab.dart';
+import '../request/scripts_tab.dart';
+import 'flow_tab.dart';
 import 'protocol_widgets.dart';
 
 final _tabMemory = Expando<int>('sse tab');
@@ -196,6 +198,20 @@ class _SseEditorState extends State<SseEditor> {
           title: 'Stream settings',
           help: 'Reconnecting, the wait between attempts and comment lines.',
           child: _SettingsTab(settings: _s, onChanged: _save),
+        ),
+        ProtocolTabSpec(
+          label: flowTabLabel(req),
+          title: 'Flow',
+          help: flowTabHelp,
+          example: flowTabExample(req.kind),
+          child: FlowTab(tab: widget.tab),
+        ),
+        ProtocolTabSpec(
+          label: 'Scripts',
+          title: 'Scripts',
+          help: scriptsTabHelp,
+          example: scriptsTabExample,
+          child: ScriptsTab(request: req, onChanged: _touch),
         ),
       ],
     );

@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../services/assertions.dart' show wantsContract;
 import '../services/cookie_store.dart';
 import '../services/executor.dart';
+import '../services/flows/flow_model.dart' show runsAsFlow;
 import '../services/http_service.dart';
 import '../services/scripting/engine_factory.dart';
 import '../services/scripting/script_engine.dart';
@@ -42,6 +43,11 @@ class RequestTab {
   /// Live connection of a non-HTTP tab (WebSocket, MQTT, ...). Owned and
   /// disposed by that protocol's view; closed when the tab closes.
   Object? session;
+
+  /// The last Run flow of a WebSocket, SSE or gRPC tab, and whether one is
+  /// running now.
+  ExecResult? flowRun;
+  bool flowRunning = false;
 }
 
 /// A protocol session that must be closed with its tab.
@@ -368,6 +374,7 @@ class AppState extends ChangeNotifier {
 
   void closeTab(int index) {
     http.cancel(tabs[index].id);
+    executor.cancelFlow(_flowTabId(tabs[index]), 'The tab was closed.');
     _closeSession(tabs[index]);
     tabs.removeAt(index);
     if (tabs.isEmpty) {
@@ -566,6 +573,57 @@ class AppState extends ChangeNotifier {
     final tab = activeTab;
     if (tab != null) http.cancel(tab.id);
   }
+
+  // ---------------- Flows ----------------
+
+  static String _flowTabId(RequestTab tab) => 'flow-${tab.id}';
+
+  /// Runs the flow of [tab]'s WebSocket, SSE or gRPC request on its own
+  /// connection (the tab's manual connection is left alone): pre-request
+  /// scripts, the steps, then the test scripts with `pm.messages`. Asks
+  /// first when scripts that were never allowed would run. The result is
+  /// kept in [RequestTab.flowRun]; captures and script writes are saved.
+  Future<void> runFlow(RequestTab tab) async {
+    if (tab.flowRunning || !runsAsFlow(tab.request.kind)) return;
+    if (scriptConsentNeeded(tab.sourceCollectionId, [tab.request])) {
+      if (!await allowImportedScripts(tab.sourceCollectionId, [tab.request])) {
+        return;
+      }
+      if (_disposed || tab.flowRunning || !tabs.contains(tab)) return;
+    }
+    tab.flowRunning = true;
+    tab.flowRun = null;
+    notifyListeners();
+    final scopes = scopesFor(tab.sourceCollectionId);
+    ExecResult result;
+    try {
+      result = await executor.execute(
+        tab.request,
+        ExecContext(
+          scopes: scopes,
+          collection: collectionById(tab.sourceCollectionId),
+          tabId: _flowTabId(tab),
+          source: 'flow',
+        ),
+      );
+    } catch (e) {
+      // Shown as the outcome, never left as a run that spins forever.
+      result = ExecResult(
+        response: ResponseData(error: 'The flow could not run: $e'),
+        sent: tab.request,
+      );
+    } finally {
+      tab.flowRunning = false;
+    }
+    if (_disposed || !tabs.contains(tab)) return;
+    tab.flowRun = result;
+    absorb(scopes, result);
+    notifyListeners();
+  }
+
+  /// Stops [tab]'s running flow.
+  void stopFlow(RequestTab tab) =>
+      executor.cancelFlow(_flowTabId(tab), 'Stopped.');
 
   // ---------------- Collections ----------------
 

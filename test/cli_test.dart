@@ -986,23 +986,29 @@ void main() {
       expect(r.err, contains('No collection named "Gamma"'));
     });
 
-    test('only HTTP requests run', () async {
+    test('every request runs; Socket.IO and MQTT are skipped with a '
+        'reason', () async {
+      // Since 1.6 WebSocket, SSE and gRPC requests run their flows
+      // (test/cli_flows_test.dart); none is dropped without a word.
       final ws = workspace([
         CollectionModel(
           name: 'Mixed',
           requests: [
             RequestModel(
               name: 'Socket',
-              kind: RequestKind.websocket,
-              url: 'ws://x',
+              kind: RequestKind.socketio,
+              url: 'http://x',
             ),
+            RequestModel(name: 'Broker', kind: RequestKind.mqtt, url: 'x'),
             RequestModel(name: 'Http', url: '$base/http'),
           ],
         ),
       ]);
       final r = await cli(['run', ws]);
-      expect(r.code, 0);
+      expect(r.code, 0, reason: r.out);
       expect(seen.single.path, '/http');
+      expect(r.out, contains('skipped: Socket.IO requests are not run'));
+      expect(r.out, contains('skipped: MQTT requests are not run'));
     });
   });
 

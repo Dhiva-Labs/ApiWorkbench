@@ -4,6 +4,7 @@ import '../models/models.dart';
 import 'codegen/codegen.dart';
 import 'auth/auth.dart' show resolveAuth;
 import 'doc_export.dart' show maskSecrets;
+import 'flows/flow_model.dart' show FlowConfig, flowStepLabel, runsAsFlow;
 
 /// Shown in place of a secret. The same mask `doc_export.dart` uses.
 const docMask = '\u2022\u2022\u2022\u2022\u2022\u2022';
@@ -697,6 +698,16 @@ class DocBuilder {
         if (proto.trim().isNotEmpty) {
           blocks.add(DocDetails('Proto definition', _cap(proto)));
         }
+    }
+    // The steps the runner and the CLI run (WebSocket, SSE, gRPC).
+    final steps = runsAsFlow(r.kind) ? FlowConfig.of(r).steps : const [];
+    if (steps.isNotEmpty) {
+      blocks.add(
+        DocBullets([
+          for (var i = 0; i < steps.length; i++)
+            '${i + 1}. ${m(flowStepLabel(steps[i]))}',
+        ], label: 'Flow (${steps.length} step${steps.length == 1 ? '' : 's'})'),
+      );
     }
   }
 

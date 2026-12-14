@@ -46,6 +46,7 @@ String renderHtml(RunReport r) {
   card('requests', r.sent.length, r.requestsFailed);
   card('tests', r.testsTotal, r.testsFailed);
   card('assertions', r.assertionsTotal, r.assertionsFailed);
+  if (r.hasFlows) card('flow steps', r.flowStepsTotal, r.flowStepsFailed);
   b.writeln('</section>');
   b.writeln(
     '<p class="dim">Run time ${formatMs(r.durationMs)} &middot; '
@@ -89,11 +90,14 @@ String renderHtml(RunReport r) {
         : s.pass
         ? 'ok'
         : 'bad';
+    final flow = s.flow;
     final status = s.skipped
         ? 'skipped'
         : s.error != null
         ? 'error'
-        : '${s.status} ${e(s.statusMessage)}';
+        : flow != null
+        ? flow.summary
+        : '${s.status} ${s.statusMessage}';
     b.writeln('<details class="step $cls"><summary>');
     b.writeln(
       '<span class="dot"></span><span class="method">${e(s.method)}</span> '
@@ -108,9 +112,35 @@ String renderHtml(RunReport r) {
       b.writeln('<p class="dim">${e(folderLabel(s.folder))}</p>');
     }
     b.writeln('<p class="url">${e(s.url)}</p>');
-    if (s.error != null) b.writeln('<p class="bad">${e(s.error!)}</p>');
+    if (s.skipped) b.writeln('<p class="dim">${e(s.skipText)}</p>');
+    if (s.error != null && !s.skipped) {
+      b.writeln('<p class="bad">${e(s.error!)}</p>');
+    }
     if (s.scriptError != null) {
       b.writeln('<p class="bad">Script error: ${e(s.scriptError!)}</p>');
+    }
+    if (flow != null && flow.steps.isNotEmpty) {
+      b.writeln('<ol class="checks flow">');
+      for (final f in flow.steps) {
+        final cls = switch (f.state) {
+          'passed' => 'ok',
+          'failed' => 'bad',
+          _ => 'dim',
+        };
+        final word = switch (f.state) {
+          'passed' => 'pass',
+          'failed' => 'FAIL',
+          _ => 'not run',
+        };
+        b.writeln(
+          '<li class="$cls">$word ${e(f.title)}'
+          '${f.message.isEmpty ? '' : ' - ${e(f.message)}'}</li>',
+        );
+      }
+      b.writeln('</ol>');
+    }
+    if (flow?.status != null) {
+      b.writeln('<p class="dim">gRPC status ${e(flow!.status!)}</p>');
     }
     final checks = [...s.assertions, ...s.tests];
     if (checks.isNotEmpty) {
@@ -141,6 +171,30 @@ String renderHtml(RunReport r) {
         }
       });
       b.writeln('</pre></details>');
+    }
+    if (flow != null && flow.transcript.isNotEmpty) {
+      b.writeln(
+        '<details><summary>Transcript (${flow.transcript.length + flow.omitted} '
+        'lines)</summary><pre>',
+      );
+      for (final t in flow.transcript) {
+        final arrow = switch (t.direction) {
+          'sent' => '&gt;',
+          'received' => '&lt;',
+          _ => '*',
+        };
+        final event = t.event == null || t.event == 'message'
+            ? ''
+            : '[${e(t.event!)}] ';
+        b.writeln('$arrow $event${e(t.text)}');
+      }
+      b.writeln('</pre>');
+      if (flow.omitted > 0) {
+        b.writeln(
+          '<p class="dim">${flow.omitted} more lines are left out.</p>',
+        );
+      }
+      b.writeln('</details>');
     }
     final body = s.body;
     if (body != null && body.isNotEmpty) {

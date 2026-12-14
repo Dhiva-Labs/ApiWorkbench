@@ -32,11 +32,100 @@ class CheckOutcome {
       details.isEmpty ? message : [message, ...details].join('\n');
 }
 
+/// One step of a WebSocket, SSE or gRPC flow, with its outcome.
+class FlowStepOutcome {
+  const FlowStepOutcome(
+    this.number,
+    this.name,
+    this.state,
+    this.message, {
+    this.durationMs = 0,
+    this.implicit = false,
+  });
+
+  /// 1-based position in the flow.
+  final int number;
+
+  /// `Send "hello"`, `Expect JSON type = "ready"`, ...
+  final String name;
+
+  /// `passed`, `failed` or `notRun` (an earlier step failed).
+  final String state;
+  final String message;
+  final int durationMs;
+
+  /// Added by the runner (gRPC's end-of-call status check).
+  final bool implicit;
+
+  bool get pass => state == 'passed';
+  bool get ran => state != 'notRun';
+
+  /// "Step 2: Expect ..." as lists and JUnit show it.
+  String get title => implicit ? name : 'Step $number: $name';
+}
+
+/// One line of a flow's transcript, masked and shortened for reports.
+class TranscriptLine {
+  const TranscriptLine(
+    this.direction,
+    this.text, {
+    required this.at,
+    this.event,
+    this.size = 0,
+    this.error = false,
+  });
+
+  /// `sent`, `received` or `system`.
+  final String direction;
+  final String text;
+  final DateTime at;
+
+  /// The SSE event name.
+  final String? event;
+  final int size;
+  final bool error;
+
+  /// Characters of one message kept in reports.
+  static const textLimit = 2000;
+}
+
+/// What a WebSocket, SSE or gRPC request did in a run.
+class FlowReport {
+  const FlowReport({
+    required this.kind,
+    required this.opened,
+    required this.summary,
+    required this.steps,
+    required this.transcript,
+    this.omitted = 0,
+    this.status,
+  });
+
+  /// The request kind's name, such as `websocket`.
+  final String kind;
+  final bool opened;
+
+  /// "3/3 steps passed", "connected, 2 messages received".
+  final String summary;
+  final List<FlowStepOutcome> steps;
+  final List<TranscriptLine> transcript;
+
+  /// Transcript lines left out of the report.
+  final int omitted;
+
+  /// How a gRPC call ended ("0 OK").
+  final String? status;
+
+  /// Transcript lines kept per request.
+  static const transcriptLimit = 200;
+}
+
 /// What went wrong in a step, for the failures list and the JUnit file.
 class Failure {
   const Failure(this.type, this.message, {this.detail = ''});
 
-  /// RequestError, ScriptError, AssertionError, TestError or StatusError.
+  /// RequestError, ScriptError, AssertionError, TestError, StepError or
+  /// StatusError.
   final String type;
   final String message;
   final String detail;
@@ -64,7 +153,9 @@ class StepResult {
     this.tests = const [],
     this.scriptError,
     this.skipped = false,
+    this.skipReason,
     this.logs = const [],
+    this.flow,
   });
 
   /// 1-based.
@@ -94,18 +185,33 @@ class StepResult {
   final List<CheckOutcome> tests;
   final String? scriptError;
   final bool skipped;
+
+  /// Why the request was skipped, when not by a pre-request script
+  /// (Socket.IO and MQTT requests).
+  final String? skipReason;
   final List<ConsoleLine> logs;
+
+  /// The steps and transcript of a WebSocket, SSE or gRPC request.
+  final FlowReport? flow;
 
   /// Response text kept per step in the reports.
   static const bodyLimit = 1024 * 1024;
 
   bool get hasResponse => error == null && !skipped;
 
+  /// Why the request was skipped, as a sentence.
+  String get skipText => skipReason ?? 'Skipped by a pre-request script.';
+
   /// Same rule as the app's runner: no transport or script error, every
-  /// check passed, and with no checks a status below 400.
+  /// check passed, and with no checks a status below 400. A flow passes
+  /// when every step and test passed.
   bool get pass {
     if (skipped) return true;
     if (error != null || scriptError != null) return false;
+    final f = flow;
+    if (f != null) {
+      return f.steps.every((s) => s.pass) && tests.every((t) => t.pass);
+    }
     // Skipped assertions (a contract check without a spec) do not count.
     if (assertions.every((a) => a.skipped) && tests.isEmpty) {
       return status < 400;
@@ -124,10 +230,15 @@ class StepResult {
     for (final a in assertions.where((a) => !a.pass)) {
       out.add(Failure('AssertionError', a.name, detail: a.fullMessage));
     }
+    for (final f in flow?.steps ?? const <FlowStepOutcome>[]) {
+      if (f.state == 'failed') {
+        out.add(Failure('StepError', f.title, detail: f.message));
+      }
+    }
     for (final t in tests.where((t) => !t.pass)) {
       out.add(Failure('TestError', t.name, detail: t.message));
     }
-    if (out.isEmpty) {
+    if (out.isEmpty && flow == null) {
       final shown = '$status $statusMessage'.trim();
       out.add(
         Failure(
@@ -183,6 +294,20 @@ class RunReport {
   int get testsTotal => steps.fold(0, (n, s) => n + s.tests.length);
   int get testsFailed =>
       steps.fold(0, (n, s) => n + s.tests.where((t) => !t.pass).length);
+
+  /// Flow steps that ran (an earlier failure leaves the rest not run).
+  int get flowStepsTotal => steps.fold(
+    0,
+    (n, s) => n + (s.flow?.steps.where((f) => f.ran).length ?? 0),
+  );
+  int get flowStepsFailed => steps.fold(
+    0,
+    (n, s) => n + (s.flow?.steps.where((f) => f.state == 'failed').length ?? 0),
+  );
+
+  /// Whether any request of the run was a flow.
+  bool get hasFlows => steps.any((s) => s.flow != null);
+
   int get assertionsTotal => steps.fold(0, (n, s) => n + s.assertions.length);
   int get assertionsFailed =>
       steps.fold(0, (n, s) => n + s.assertions.where((a) => !a.pass).length);
@@ -193,11 +318,16 @@ class RunReport {
 
   int get receivedBytes => steps.fold(0, (n, s) => n + s.sizeBytes);
 
-  /// Response times of the requests that got a response.
+  /// Response times of the HTTP requests that got a response (a stream
+  /// has no single response time).
   List<int> get _times => [
     for (final s in sent)
-      if (s.hasResponse) s.durationMs,
+      if (s.hasResponse && s.flow == null) s.durationMs,
   ];
+
+  /// HTTP requests with a response time.
+  int get timedRequests => _times.length;
+
   int get avgMs =>
       _times.isEmpty ? 0 : _times.reduce((a, b) => a + b) ~/ _times.length;
   int get minMs => _times.isEmpty ? 0 : _times.reduce((a, b) => a < b ? a : b);
