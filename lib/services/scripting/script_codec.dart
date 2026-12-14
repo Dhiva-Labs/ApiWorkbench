@@ -57,6 +57,8 @@ class ScriptCodec implements JsHost {
       // Test scripts see the request as sent: variables resolved.
       'request': encodeRequest(ctx.request, vars: resolved),
       'response': ctx.response == null ? null : encodeResponse(ctx.response!),
+      'protocol': ?ctx.protocol,
+      'messages': ?ctx.messages,
       'cookies': [for (final c in ctx.responseCookies) _cookie(c)],
       'seed': [for (var i = 0; i < 44; i++) _secure.nextInt(256)],
       'dynamic': {
