@@ -784,7 +784,11 @@ pm.test('saw the echo', () => {
   const got = pm.messages.filter((m) => m.direction === 'received');
   pm.expect(got.map((m) => m.data)).to.include('hello');
 });
-pm.test('welcome first', () => pm.expect(pm.messages[0].json().type).to.equal('welcome'));
+pm.test('welcome first', () => {
+  // The send may go out before the welcome arrives: look at what came in.
+  const first = pm.messages.find((m) => m.direction === 'received');
+  pm.expect(first.json().type).to.equal('welcome');
+});
 ''';
 
     test(
@@ -797,7 +801,9 @@ pm.test('welcome first', () => pm.expect(pm.messages[0].json().type).to.equal('w
         expect(
           r.pass,
           isTrue,
-          reason: '${r.scriptError} ${r.flow!.steps.map((s) => s.message)}',
+          reason:
+              '${r.scriptError} ${r.flow!.steps.map((s) => s.message)} '
+              '${r.scriptTests.map((t) => '${t.name}: ${t.error}')}',
         );
         expect(r.scriptTests.map((t) => t.pass), [true, true]);
       },
