@@ -291,14 +291,20 @@ pm.test('three ticks', () => {
     );
     final path = workspace([col]);
     final json = '${dir.path}/bad.json';
+    final summary = '${dir.path}/summary.md';
     final r = await cli([
       'run',
       path,
       '--bail',
       '--reporter-json-export',
       json,
+      '--reporter-summary-export',
+      summary,
     ]);
     expect(r.code, 1);
+    final md = File(summary).readAsStringSync();
+    expect(md, contains('| Flow steps | 2 | 1 |'));
+    expect(md, contains('| StepError |'));
     final report = jsonDecode(File(json).readAsStringSync()) as Map;
     expect(report['stoppedEarly'], isTrue);
     expect(report['executions'], hasLength(1));
