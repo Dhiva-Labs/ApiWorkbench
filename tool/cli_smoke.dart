@@ -4,7 +4,8 @@
 //
 // Starts a throwaway HTTP server on 127.0.0.1, runs a small collection against
 // it with an environment file and a CSV data file, and checks the exit codes
-// (0 passed, 1 failed, 2 wrong arguments) and the json and junit reports.
+// (0 passed, 1 failed, 2 wrong arguments), the json, junit and summary
+// reports, running and documenting an OpenAPI file.
 // Plain Dart with no package imports, so CI can run it with the Flutter SDK's
 // dart before and after packaging.
 import 'dart:convert';
@@ -165,6 +166,68 @@ Future<void> main(List<String> args) async {
       'run', collection, '-e', env, '-d', bad, '--no-color', //
     ]);
     check(fail.exitCode == 1, 'a run with a failing request exits 1', fail);
+
+    // The job summary, written to the file GITHUB_STEP_SUMMARY names.
+    final stepSummary = write('step-summary.md', '');
+    final sum = await Process.run(
+      exe,
+      ['run', collection, '-e', env, '-d', good, '-r', 'summary'],
+      runInShell: viaShell,
+      environment: {'GITHUB_STEP_SUMMARY': stepSummary},
+    );
+    check(sum.exitCode == 0, 'the summary reporter run exits 0', sum);
+    final md = File(stepSummary).readAsStringSync();
+    check(
+      md.contains('## ApiWorkbench: Smoke - passed') &&
+          md.contains('| Requests | 4 | 0 |'),
+      'the summary is appended to GITHUB_STEP_SUMMARY',
+    );
+
+    // An OpenAPI file runs as a collection and gets documentation.
+    final spec = write(
+      'spec.json',
+      jsonEncode({
+        'openapi': '3.0.0',
+        'info': {'title': 'Spec', 'version': '1'},
+        'paths': {
+          '/ping': {
+            'get': {
+              'tags': ['health'],
+              'summary': 'Ping',
+              'responses': {
+                '200': {'description': 'ok'},
+              },
+            },
+          },
+        },
+      }),
+    );
+    final specRun = await cli([
+      'run',
+      spec,
+      '--env-var',
+      'baseUrl=http://127.0.0.1:${server.port}',
+      '--folder',
+      'health',
+      '--no-color',
+    ]);
+    check(
+      specRun.exitCode == 0 && '${specRun.stdout}'.contains('Ping'),
+      'run <openapi file> sends the spec\'s requests',
+      specRun,
+    );
+    final site = '${dir.path}${Platform.pathSeparator}site';
+    final docs = await cli(['docs', spec, '-o', site]);
+    check(
+      docs.exitCode == 0 &&
+          File('$site${Platform.pathSeparator}index.html').existsSync(),
+      'docs writes a site from an OpenAPI file',
+      docs,
+    );
+    final docsMissing = await cli(['docs', '${dir.path}/no-such-file.json']);
+    check(docsMissing.exitCode == 1, 'docs on a missing file exits 1', docsMissing);
+    final docsUsage = await cli(['docs']);
+    check(docsUsage.exitCode == 2, 'docs without a file exits 2', docsUsage);
 
     final usage = await cli(['run', collection, '--bogus']);
     check(usage.exitCode == 2, 'a wrong option exits 2', usage);

@@ -120,3 +120,18 @@ in the `docker run`.
           echo "$PWD/apiworkbench-cli-$VERSION-linux-x64/bin" >> "$GITHUB_PATH"
       - run: apiworkbench-cli run api/<collection>.json -e api/<staging>.json -r cli,junit --reporter-junit-export reports/junit.xml
 ```
+
+## Job summary
+
+`-r summary` writes a Markdown summary (totals, failed checks with their
+request names and messages, duration) to the file `GITHUB_STEP_SUMMARY`
+names, which GitHub shows on the run page. With the archive:
+
+```yaml
+      - run: apiworkbench-cli run api/<collection>.json -e api/<staging>.json -r cli,junit,summary --reporter-junit-export reports/junit.xml
+```
+
+With Docker, pass the file in (`-e GITHUB_STEP_SUMMARY -v "$GITHUB_STEP_SUMMARY:$GITHUB_STEP_SUMMARY"`
+before the image name). Elsewhere, or to keep the file, use
+`--reporter-summary-export summary.md`. Secret variable values are masked in
+the summary like in every report.
