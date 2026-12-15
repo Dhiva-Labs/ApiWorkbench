@@ -27,8 +27,8 @@ modules:
       # Upstream's prebuilt Flutter Linux bundle (the same build as the .deb,
       # .rpm and AppImage of the release).
       - type: archive
-        url: https://github.com/Dhiva-Labs/ApiWorkbench/releases/download/v1.5.0/ApiWorkbench-1.5.0-linux-x64.tar.gz
-        sha256: febe586cbc2a3759f555e8aa3ce37949b27c4f4e0b14c9662fb7edb8f56ad474
+        url: https://github.com/Dhiva-Labs/ApiWorkbench/releases/download/v1.6.0/ApiWorkbench-1.6.0-linux-x64.tar.gz
+        sha256: 3437f909d1e181f135b3469902e6b958169d31997372e3399b3625de0e26ff30
         dest: bundle
         only-arches: [x86_64]
         x-checker-data:
@@ -37,8 +37,8 @@ modules:
           version-query: .tag_name | sub("^v"; "")
           url-query: '"https://github.com/Dhiva-Labs/ApiWorkbench/releases/download/v" + $version + "/ApiWorkbench-" + $version + "-linux-x64.tar.gz"'
       - type: archive
-        url: https://github.com/Dhiva-Labs/ApiWorkbench/releases/download/v1.5.0/ApiWorkbench-1.5.0-linux-arm64.tar.gz
-        sha256: 36de3837acdb2e9c5f80fbf75b91087b592fbe058f61229a2939df778cec9985
+        url: https://github.com/Dhiva-Labs/ApiWorkbench/releases/download/v1.6.0/ApiWorkbench-1.6.0-linux-arm64.tar.gz
+        sha256: 3276be0addce2365f04ab1429cc47d8d09dc875692f7299849317d5062f35afd
         dest: bundle
         only-arches: [aarch64]
         x-checker-data:
