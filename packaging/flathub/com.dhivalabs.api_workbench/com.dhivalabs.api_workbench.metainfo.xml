@@ -61,6 +61,12 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.6.0" date="2026-12-15">
+      <url type="details">https://github.com/Dhiva-Labs/ApiWorkbench/releases/tag/v1.6.0</url>
+      <description>
+        <p>The automation release: WebSocket, Server-Sent Events and gRPC requests can be tested with flows and run in the command-line runner, OpenAPI import and export go deeper (3.1, URLs, multi-file specs, sync and contract checks), collections become a searchable docs site, and there are more no-code test checks and shared script libraries.</p>
+      </description>
+    </release>
     <release version="1.5.0" date="2026-11-20">
       <url type="details">https://github.com/Dhiva-Labs/ApiWorkbench/releases/tag/v1.5.0</url>
       <description>
