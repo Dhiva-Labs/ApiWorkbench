@@ -6,8 +6,10 @@
 ![Linux: deb | rpm | Arch | AppImage | Flatpak | Snap](https://img.shields.io/badge/Linux-deb%20%7C%20rpm%20%7C%20Arch%20%7C%20AppImage%20%7C%20Flatpak%20%7C%20Snap-informational?logo=linux&logoColor=white)
 [![Get it on Google Play](https://img.shields.io/badge/Google_Play-Get_it_on-01875F?logo=googleplay&logoColor=white)](https://play.google.com/store/apps/details?id=com.dhivalabs.api_workbench)
 
-A fast, keyboard-friendly API client in the spirit of Postman — one Flutter
-codebase for **Linux, Windows, macOS, Android and iOS**.
+A fast, keyboard-friendly API client in the spirit of Postman, for **Linux,
+Windows and Android**: REST, GraphQL, gRPC, WebSocket, SSE and MQTT, with
+OpenAPI and Postman import, tests, load testing and a CI command-line runner.
+Free and open source (MIT), with no account needed.
 
 ![ApiWorkbench sending a GET request and showing the JSON response](docs/screenshots/request-response-light.png)
 
