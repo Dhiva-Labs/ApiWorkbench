@@ -9,7 +9,7 @@ the listing does not mention them.
 *(Store limit: 10,000 characters)*
 
 ```
-ApiWorkbench is an API client for building, sending and testing requests. It works without an account, keeps your workspace on your PC, and imports your existing Postman collections. No ads and no analytics: it sends a request only when you ask it to, and only to the address you enter. Passwords, tokens and secret variables are kept in Windows data protection, not in the workspace files.
+ApiWorkbench is a free, open-source (MIT) API client for building, sending and testing requests, with the code on GitHub. It works without an account, keeps your workspace on your PC, and imports your existing Postman collections. No ads and no analytics: it sends a request only when you ask it to, and only to the address you enter. Passwords, tokens and secret variables are kept in Windows data protection, not in the workspace files.
 
 BUILD REQUESTS
 • Every HTTP method, including the new QUERY method, over HTTP/1.1, HTTP/2 or HTTP/3
