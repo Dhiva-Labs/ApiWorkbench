@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Releases before 1.3.1 are described on the
 [releases page](https://github.com/Dhiva-Labs/ApiWorkbench/releases).
 
+## [1.6.1] - 2026-12-23
+
+### Added
+
+- Store listing text and images for F-Droid (`fastlane/`). The app is
+  otherwise the same as 1.6.0.
+
 ## [1.6.0] - 2026-12-15
 
 The automation release: WebSocket, Server-Sent Events and gRPC requests can be
