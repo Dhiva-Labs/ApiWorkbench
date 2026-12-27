@@ -304,7 +304,11 @@ class _MockServerScreenState extends State<MockServerScreen> {
             child: InkWell(
               borderRadius: BorderRadius.circular(6),
               onTap: () => _copy(u),
-              child: Padding(
+              child: Container(
+                // A finger needs the full touch height; a mouse does not.
+                constraints: BoxConstraints(
+                  minHeight: isTouch(context) ? minTouchTarget : 0,
+                ),
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
