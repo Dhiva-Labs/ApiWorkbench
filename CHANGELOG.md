@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Releases before 1.3.1 are described on the
 [releases page](https://github.com/Dhiva-Labs/ApiWorkbench/releases).
 
+## [Unreleased]
+
+### Changed
+
+- Chaos Mode uses only sounds of our own, on every platform. The 22 third-party
+  clips are gone; rules that used one now play our own sound for the same status
+  code. Clips you imported yourself stay.
+- The privacy policy describes how secrets are stored since 1.5.0, and that
+  scripts of imported collections run only after you allow them.
+
 ## [1.6.1] - 2026-12-23
 
 ### Added

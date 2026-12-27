@@ -2,10 +2,8 @@
 // Google Play phone screenshots: 1080×1920 PNGs (9:16), the phone layout
 // with the drawer and the Request/Response navigation bar, in the Teal theme.
 //
-//   flutter test integration_test/play_screenshots_test.dart -d linux \
-//     --dart-define=CHAOS_MEME_SOUNDS=false
+//   flutter test integration_test/play_screenshots_test.dart -d linux
 //
-// (The Play build leaves the meme clips out, so the define matches it.)
 // PNGs land in store/graphics/screenshots/phone/, numbered in display
 // order. All data lives in a temporary directory and every request goes to
 // a local HTTP server; the names, emails and tokens are made up.
@@ -413,13 +411,6 @@ void main() {
   );
 
   testWidgets('Google Play phone screenshots', (tester) async {
-    expect(
-      kChaosMemeSounds,
-      isFalse,
-      reason:
-          'Run with --dart-define=CHAOS_MEME_SOUNDS=false, like the Play '
-          'build.',
-    );
     late HttpServer server;
     late Directory dir;
     await tester.runAsync(() async {
