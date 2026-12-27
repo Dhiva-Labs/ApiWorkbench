@@ -1,1 +1,1 @@
-HTTP & REST API tester: GraphQL, cURL import, collections, tests, load testing
+Test REST, GraphQL, gRPC and WebSocket APIs: scripts, OpenAPI, load testing
