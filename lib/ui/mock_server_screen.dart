@@ -723,7 +723,11 @@ class _HitRow extends StatelessWidget {
                 ),
                 Text(
                   '${hit.reply ?? (hit.matched ? 'no such example' : 'no route')}'
-                  '  ·  ${ms < 10 ? ms.toStringAsFixed(1) : ms.round()} ms',
+                  '  ·  ${ms < 1
+                      ? ms.toStringAsFixed(2)
+                      : ms < 10
+                      ? ms.toStringAsFixed(1)
+                      : ms.round()} ms',
                   style: TextStyle(color: Palette.textDim, fontSize: 11.5),
                 ),
               ],

@@ -161,6 +161,26 @@ void main() {
       expect(t.match('GET', ['tenants', 'other', 'plain']), isNull);
     });
 
+    test('a base path kept in a variable becomes its segments', () {
+      final c = CollectionModel(
+        name: 'c',
+        requests: [
+          req(
+            'GET',
+            '{{host}}/{{basePath}}/items',
+            examples: [ex('ok', 200, '1')],
+          ),
+        ],
+      );
+      final t = MockTable.compile(c, {'basePath': 'api/v2'});
+      expect(t.routes.single.pattern, '/api/v2/items');
+      expect(t.match('GET', ['api', 'v2', 'items']), isNotNull);
+      // Without a value the variable matches any one segment.
+      final loose = MockTable.compile(c);
+      expect(loose.routes.single.pattern, '/:basePath/items');
+      expect(loose.match('GET', ['anything', 'items']), isNotNull);
+    });
+
     test('HEAD uses the GET route', () {
       final t = MockTable.compile(shop());
       expect(t.match('HEAD', ['items'])!.route.method, 'GET');

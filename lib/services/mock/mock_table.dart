@@ -441,6 +441,10 @@ class MockTable {
       }
     }
 
+    // Variables with a value are filled in before the path is split, so a
+    // base path kept in a variable ("api/v2") becomes its segments.
+    s = substituteVars(s, vars);
+
     final segments = <String?>[];
     final names = <String?>[];
     for (final raw in s.split('/')) {
@@ -456,19 +460,18 @@ class MockTable {
         names.add(brace.group(1));
         continue;
       }
-      final filled = substituteVars(raw, vars);
-      if (filled.contains('{{')) {
+      if (raw.contains('{{')) {
         // A variable with no value: any segment matches.
-        final v = _anyVar.firstMatch(filled);
+        final v = _anyVar.firstMatch(raw);
         segments.add(null);
         names.add(v?.group(1)?.trim() ?? 'param${segments.length}');
         continue;
       }
       String text;
       try {
-        text = Uri.decodeComponent(filled);
+        text = Uri.decodeComponent(raw);
       } catch (_) {
-        text = filled;
+        text = raw;
       }
       segments.add(text);
       names.add(null);

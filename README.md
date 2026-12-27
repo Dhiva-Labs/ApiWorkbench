@@ -117,8 +117,9 @@ Free and open source (MIT), with no account needed.
   down. Each request with an example is a route (`:id` segments match
   anything); headers pick another example or status, placeholders echo the
   request, and a delay imitates a slow network. Built on `dart:io` alone and
-  made to stay small: about 17 MB as `apiworkbench-cli mock`, and next to
-  nothing extra inside the app (see [Mock server](#mock-server)).
+  made to stay small: about 17 MB as `apiworkbench-cli mock`, and about
+  5 MB on top of the app when started inside it (see
+  [Mock server](#mock-server)).
 - **Tests (assertions)** — per-request checks that run after every send,
   no code needed: status equals, body contains, body matches a pattern
   (regular expression, `/…/i` for flags), JSON field equals, exists, does not
@@ -392,7 +393,8 @@ Then point `{{baseUrl}}` (or your app's API address) at
   fixed ring of the last 200 lines, and at most 64 requests are worked on at
   once. Measured on Linux x64 with the Petstore spec: 16.6 MB resident when
   idle and 25.8 MB after 96,000 requests over 64 connections (about 14,000
-  requests a second), as `apiworkbench-cli mock`.
+  requests a second), as `apiworkbench-cli mock`. Inside the app, starting
+  it added about 5 MB and 20,000 requests about 9 MB more.
 - In the app, an example you add or edit is served at once, without a
   restart, and the server keeps running while you work in other screens. On
   Android it runs while the app is open.
