@@ -12,6 +12,7 @@ import 'collection_settings_dialog.dart';
 import 'examples/examples_ui.dart';
 import 'export_dialog.dart';
 import 'load_test_screen.dart';
+import 'mock_server_screen.dart';
 import 'openapi_sync_dialog.dart';
 import 'runner_screen.dart';
 import 'variables_editor.dart';
@@ -549,6 +550,15 @@ class _SidebarState extends State<Sidebar> {
         example: '50 users × 20 iterations',
       ),
       _item(
+        'mock',
+        Icons.dns_outlined,
+        'Mock server…',
+        help:
+            'Serve this collection\'s saved response examples from a local '
+            'address, to build against an API before it exists.',
+        example: 'http://localhost:4010/items',
+      ),
+      _item(
         'import',
         Icons.download_outlined,
         'Import into collection',
@@ -621,6 +631,7 @@ class _SidebarState extends State<Sidebar> {
     (v) => switch (v) {
       'run' => _openRunner(c, c.requests, c.name),
       'load' => _openLoadTest(c, c.requests, c.name),
+      'mock' => showMockServer(context, collectionId: c.id),
       'import' => showImportDialog(context, collectionId: c.id),
       'vars' => _editCollectionVariables(state, c),
       'settings' => showCollectionSettings(context, state, c),

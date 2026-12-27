@@ -112,6 +112,13 @@ Free and open source (MIT), with no account needed.
   beyond the 64 KB preview, save the body to a file, copy-to-clipboard.
 - **Examples** — save a response as an example of its request; examples are
   listed under the request in the collection tree and can be edited.
+- **Mock server** — serve a collection's saved examples from a local
+  address, to build an app against an API before it exists or while it is
+  down. Each request with an example is a route (`:id` segments match
+  anything); headers pick another example or status, placeholders echo the
+  request, and a delay imitates a slow network. Built on `dart:io` alone and
+  made to stay small: about 17 MB as `apiworkbench-cli mock`, and next to
+  nothing extra inside the app (see [Mock server](#mock-server)).
 - **Tests (assertions)** — per-request checks that run after every send,
   no code needed: status equals, body contains, body matches a pattern
   (regular expression, `/…/i` for flags), JSON field equals, exists, does not
@@ -309,8 +316,11 @@ apiworkbench-cli docs shop.json -f markdown --languages curl,go-nethttp
 `none`; `-e` names an environment so its variable names are listed. Exit
 codes: 0 written, 1 the input or output failed, 2 wrong arguments.
 
-Run `apiworkbench-cli --help`, `run --help` or `docs --help` for the full
-list. It ships in the .deb,
+`apiworkbench-cli mock` serves a collection's saved examples as a local mock
+server; see [Mock server](#mock-server).
+
+Run `apiworkbench-cli --help`, `run --help`, `docs --help` or `mock --help`
+for the full list. It ships in the .deb,
 .rpm and Arch package (`/usr/bin/apiworkbench-cli`), the tarball, the Windows
 zip, the snap (`apiworkbench.cli`; a confined snap reads files under your home
 folder and removable media only) and the Flatpak
@@ -336,6 +346,56 @@ the same release:
 
 Ready-to-copy pipelines for GitHub Actions, GitLab CI, Jenkins, Azure
 Pipelines and CircleCI, with JUnit results, are in [docs/ci](docs/ci/README.md).
+
+## Mock server
+
+The mock server answers with the response examples saved on a collection's
+requests. In the app, open **Mock** in the icon rail (or **Mock server…** in
+a collection's menu, or the app menu on a phone), pick the collection and
+press **Start**. From the command line:
+
+```sh
+apiworkbench-cli mock shop.postman_collection.json            # port 4010
+apiworkbench-cli mock petstore.yaml --port 8080               # an OpenAPI file
+apiworkbench-cli mock workspace.json --collection "Shop API" -e staging.json
+docker run --rm -p 4010:4010 -v "$PWD:/work" \
+  ghcr.io/dhiva-labs/apiworkbench-cli:<version> mock shop.json --lan
+```
+
+Then point `{{baseUrl}}` (or your app's API address) at
+`http://localhost:4010`.
+
+- **Routes.** A request with at least one example becomes a route: its
+  method and the path of its URL. A leading `{{baseUrl}}`-style variable or
+  `https://host` is dropped, `:id` segments and variables without a value
+  match any one segment, and a literal path wins over one with parameters.
+  Requests with the same method and path share a route. For an OpenAPI file
+  the CLI answers with the spec's examples, or with a sample made from the
+  response schema where there is none.
+- **Which example.** The example saved from a request with the same query
+  parameters, else the first 2xx example. A request can ask for another:
+  `x-mock-response-code: 404` (a status with no example is answered bare, to
+  test error handling), `x-mock-response-name: Empty list`, and
+  `x-mock-delay: 800` to wait that many milliseconds first.
+- **Placeholders** in example bodies and headers are filled in per request:
+  `{{$path.id}}`, `{{$query.page}}`, `{{$header.x-trace}}`, `{{$body}}` and
+  `{{$body.user.name}}` (a field of a JSON body), `{{variables}}` of the
+  collection and environment, and the dynamic variables (`{{$guid}}`,
+  `{{$timestamp}}`, `{{$randomInt}}`…).
+- **Browsers.** Cross-origin (CORS) checks are answered, so a web app on
+  another address can call the mock; `--no-cors` or the switch turns it off.
+- **Who can reach it.** Only this device, unless you turn on "Other devices"
+  (`--lan`): then anyone on the same network can read the examples.
+- **Memory.** Nothing is allocated until the server starts. Routes point at
+  the examples already in memory, request bodies are not kept unless an
+  example asks for `{{$body}}` (then at most 256 KB), the request log is a
+  fixed ring of the last 200 lines, and at most 64 requests are worked on at
+  once. Measured on Linux x64 with the Petstore spec: 16.6 MB resident when
+  idle and 25.8 MB after 96,000 requests over 64 connections (about 14,000
+  requests a second), as `apiworkbench-cli mock`.
+- In the app, an example you add or edit is served at once, without a
+  restart, and the server keeps running while you work in other screens. On
+  Android it runs while the app is open.
 
 ## Run
 
@@ -386,6 +446,8 @@ lib/
   services/captures.dart    # response value capture
   services/dynamic_vars.dart# {{$guid}}-style dynamic variables
   services/load_test.dart   # load tester (+ load_log, load_report)
+  services/mock/            # mock server: route table + dart:io server
+  state/mock_controller.dart# the app's one mock server
   state/app_state.dart      # tabs, collections, envs, history (provider)
   ui/                       # home (rail + panel), sidebar tree, request
                             # editor, response view, import dialog, runner,

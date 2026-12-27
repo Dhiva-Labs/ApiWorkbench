@@ -19,7 +19,10 @@ Future<int> runDocs(
   required StringSink err,
 }) async {
   try {
-    final loaded = loadDocs(o);
+    final loaded = await loadDocs(o);
+    for (final n in loaded.specNotes) {
+      err.writeln('$cliName: ${o.file}: $n');
+    }
     final c = loaded.collection;
     final stem = docsStem(c.name);
     final languages = o.languages;

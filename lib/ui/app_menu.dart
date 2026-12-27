@@ -17,6 +17,7 @@ import 'cookies_dialog.dart';
 import 'export_dialog.dart';
 import 'help_tip.dart';
 import 'import_dialog.dart';
+import 'mock_server_screen.dart';
 import 'settings/network_section.dart';
 import 'settings/secret_storage_notice.dart';
 
@@ -36,6 +37,7 @@ class AppMenuButton extends StatelessWidget {
         'settings' => showSettingsDialog(context),
         'console' => showConsolePage(context),
         'cookies' => showCookieManager(context),
+        'mock' => showMockServer(context),
         _ => null,
       },
       itemBuilder: (_) => const [
@@ -77,6 +79,21 @@ class AppMenuButton extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.terminal, size: 18),
             title: Text('Console'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'mock',
+          child: HelpHover(
+            'Serve a collection\'s saved response examples from a local '
+            'address, to build against an API before it exists.',
+            title: 'Mock server',
+            example: 'http://localhost:4010/items',
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.dns_outlined, size: 18),
+              title: Text('Mock server…'),
+            ),
           ),
         ),
         PopupMenuItem(
@@ -199,6 +216,8 @@ Future<void> showSettingsDialog(BuildContext context) async {
       600000,
     ),
     network: network,
+    // Not edited here: the mock server page owns these.
+    mock: state.settings.mock,
   );
 
   final ok = await showDialog<bool>(

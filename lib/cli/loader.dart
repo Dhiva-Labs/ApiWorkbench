@@ -2,10 +2,11 @@ import 'dart:io';
 
 import '../models/models.dart';
 import '../services/data_files.dart';
+import '../services/openapi_fetch.dart';
 import '../services/openapi_import.dart';
 import '../services/postman_import.dart';
 import 'errors.dart';
-import 'options.dart' show DocsOptions, RunOptions;
+import 'options.dart' show DocsOptions, MockOptions, RunOptions;
 
 /// Everything a run needs, read from the files the command line names.
 class LoadedRun {
@@ -17,7 +18,12 @@ class LoadedRun {
     required this.environmentName,
     required this.data,
     this.fromOpenApi = false,
+    this.specNotes = const [],
   });
+
+  /// References of a multi-file OpenAPI document that were not followed,
+  /// and why.
+  final List<String> specNotes;
 
   final CollectionModel collection;
 
@@ -55,7 +61,11 @@ class LoadedDocs {
     required this.collection,
     required this.environments,
     required this.secrets,
+    this.specNotes = const [],
   });
+
+  /// See [LoadedRun.specNotes].
+  final List<String> specNotes;
   final CollectionModel collection;
   final List<EnvironmentModel> environments;
   final Set<String> secrets;
@@ -63,8 +73,8 @@ class LoadedDocs {
 
 /// Reads the input of `docs`: a workspace export, a Postman collection, or
 /// an OpenAPI or Swagger file. Throws [InputError] when it cannot.
-LoadedDocs loadDocs(DocsOptions o) {
-  final main = _import(o.file);
+Future<LoadedDocs> loadDocs(DocsOptions o) async {
+  final main = await _importMain(o.file);
   final collection = _pickCollection(main.report, o.collection, o.file);
   final List<EnvironmentModel> envs;
   final envRef = o.environment;
@@ -84,13 +94,55 @@ LoadedDocs loadDocs(DocsOptions o) {
       collection.variables,
       for (final e in envs) e.variables,
     ]),
+    specNotes: main.specNotes,
+  );
+}
+
+/// What `mock` serves: the collection and the variables its paths and
+/// examples resolve against.
+class LoadedMock {
+  LoadedMock({
+    required this.collection,
+    required this.vars,
+    required this.fromOpenApi,
+    this.specNotes = const [],
+  });
+
+  /// See [LoadedRun.specNotes].
+  final List<String> specNotes;
+  final CollectionModel collection;
+  final Map<String, String> vars;
+  final bool fromOpenApi;
+}
+
+/// Reads the input of `mock`. For an OpenAPI or Swagger file every response
+/// gets an example, from the spec or sampled from its schema. Throws
+/// [InputError] when a file cannot be read.
+Future<LoadedMock> loadMock(MockOptions o) async {
+  final loaded = await _importMain(o.file, sampleResponses: true);
+  final main = loaded.report;
+  final collection = _pickCollection(main, o.collection, o.file);
+  final envRef = o.environment;
+  final environment = envRef == null
+      ? const <KV>[]
+      : _environment(envRef, main).variables;
+  return LoadedMock(
+    collection: collection,
+    vars: {
+      ...kvMap(_globals(o.globals, main)),
+      ...kvMap(collection.variables),
+      ...kvMap(environment),
+      ...o.envVars,
+    },
+    fromOpenApi: loaded.openApi,
+    specNotes: loaded.specNotes,
   );
 }
 
 /// Reads [o]'s files. Throws [InputError] with a readable message for a
 /// file that is missing or of the wrong kind.
-LoadedRun loadRun(RunOptions o) {
-  final loaded = _import(o.file);
+Future<LoadedRun> loadRun(RunOptions o) async {
+  final loaded = await _importMain(o.file);
   final main = loaded.report;
   // Whoever runs the command line chose this file, so its scripts run
   // (the app asks first for collections it imported).
@@ -145,6 +197,7 @@ LoadedRun loadRun(RunOptions o) {
     environmentName: environmentName,
     data: data,
     fromOpenApi: loaded.openApi,
+    specNotes: loaded.specNotes,
   );
 }
 
@@ -157,17 +210,63 @@ List<int> _readBytes(String path) {
 }
 
 /// A file as imported, and whether it was an OpenAPI or Swagger document.
-typedef _Imported = ({ImportReport report, bool openApi});
+typedef _Imported = ({
+  ImportReport report,
+  bool openApi,
+  List<String> specNotes,
+});
 
+/// The file a command was given. An OpenAPI document split across several
+/// files has the files its references point to brought in (inside its own
+/// folder tree, as in the app); references that were not followed come back
+/// in `specNotes`. [sampleResponses]: see `importOpenApi`.
+Future<_Imported> _importMain(
+  String path, {
+  bool sampleResponses = false,
+}) async {
+  try {
+    final text = decodeDataBytes(_readBytes(path));
+    if (_isOpenApi(text)) {
+      final bundle = await loadOpenApiFromFile(path, text: text);
+      return (
+        report: importOpenApiDocument(
+          bundle.document,
+          sampleResponses: sampleResponses,
+        ),
+        openApi: true,
+        specNotes: bundle.notes,
+      );
+    }
+    // File paths stay: the run reads them only inside its working
+    // directory.
+    return (
+      report: importApiFile(text, keepFilePaths: true),
+      openApi: false,
+      specNotes: const <String>[],
+    );
+  } on FormatException catch (e) {
+    throw InputError('$path: ${e.message}');
+  } on SpecFetchException catch (e) {
+    throw InputError('$path: ${e.message}');
+  }
+}
+
+/// An environment or globals file (never a multi-file document).
 _Imported _import(String path) {
   try {
     final text = decodeDataBytes(_readBytes(path));
     if (_isOpenApi(text)) {
-      return (report: importOpenApi(text), openApi: true);
+      return (
+        report: importOpenApi(text),
+        openApi: true,
+        specNotes: const <String>[],
+      );
     }
-    // File paths stay: the run reads them only inside its working
-    // directory.
-    return (report: importApiFile(text, keepFilePaths: true), openApi: false);
+    return (
+      report: importApiFile(text, keepFilePaths: true),
+      openApi: false,
+      specNotes: const <String>[],
+    );
   } on FormatException catch (e) {
     throw InputError('$path: ${e.message}');
   }

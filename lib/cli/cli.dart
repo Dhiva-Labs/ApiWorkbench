@@ -7,6 +7,7 @@ import '../services/request_builder.dart' show FileReadPolicy;
 import '../services/scripting/engine_factory.dart';
 import '../services/scripting/script_engine.dart';
 import 'commands/docs.dart';
+import 'commands/mock.dart';
 import 'contract.dart';
 import 'errors.dart';
 import 'loader.dart';
@@ -26,6 +27,9 @@ export 'version.dart' show cliName, cliVersion;
 /// everything passed, 1 when a request or test failed, 2 for wrong
 /// arguments or unreadable files.
 ///
+/// `mock` serves until the process is interrupted, or until [stop]
+/// completes when one is given (tests).
+///
 /// [out] and [err] default to stdout and stderr. [engineFactory] makes the
 /// script engine (default: this platform's, which may be none). [env] is the
 /// process environment (`NO_COLOR`, `WT_SESSION`). [isTerminal] tells the cli
@@ -37,6 +41,7 @@ Future<int> runCli(
   ScriptEngine? Function()? engineFactory,
   Map<String, String>? env,
   bool? isTerminal,
+  Future<void>? stop,
 }) async {
   final stdoutSink = out ?? stdout;
   final stderrSink = err ?? stderr;
@@ -51,6 +56,13 @@ Future<int> runCli(
         return 0;
       case Docs(:final options):
         return await runDocs(options, out: stdoutSink, err: stderrSink);
+      case Mock(:final options):
+        return await runMock(
+          options,
+          out: stdoutSink,
+          err: stderrSink,
+          stop: stop,
+        );
       case Run(:final options):
         final environment = env ?? Platform.environment;
         final terminal =
@@ -94,7 +106,10 @@ Future<int> _run(
   required bool color,
   required bool unicode,
 }) async {
-  final input = loadRun(o);
+  final input = await loadRun(o);
+  for (final n in input.specNotes) {
+    err.writeln('$cliName: ${o.file}: $n');
+  }
 
   if (input.fromOpenApi) {
     err.writeln(

@@ -83,11 +83,26 @@ bool looksLikeOpenApi(Object? doc) {
 /// first for a file or URL. The collection records which operation each
 /// request came from ([CollectionModel.openApiSource]), for "Sync from
 /// spec".
-ImportReport importOpenApi(String raw, {ImportReport? into}) =>
-    importOpenApiDocument(decodeJsonOrYaml(raw), into: into);
+///
+/// With [sampleResponses] every response without an example gets one made
+/// from its schema (or an empty one when it has no content), so that a mock
+/// server has an answer for each operation.
+ImportReport importOpenApi(
+  String raw, {
+  ImportReport? into,
+  bool sampleResponses = false,
+}) => importOpenApiDocument(
+  decodeJsonOrYaml(raw),
+  into: into,
+  sampleResponses: sampleResponses,
+);
 
 /// [importOpenApi] for a document that is already decoded.
-ImportReport importOpenApiDocument(Object? doc, {ImportReport? into}) {
+ImportReport importOpenApiDocument(
+  Object? doc, {
+  ImportReport? into,
+  bool sampleResponses = false,
+}) {
   final report = into ?? ImportReport();
   if (doc is! Map) {
     throw const FormatException(
@@ -96,7 +111,7 @@ ImportReport importOpenApiDocument(Object? doc, {ImportReport? into}) {
   }
   final _Converted result;
   try {
-    result = _Importer(doc).convert();
+    result = _Importer(doc, sampleResponses: sampleResponses).convert();
   } on FormatException {
     rethrow;
   } catch (e) {
@@ -161,9 +176,12 @@ String _text(Object? v) => v == null ? '' : '$v'.trim();
 const _pretty = JsonEncoder.withIndent('  ');
 
 class _Importer {
-  _Importer(this.doc);
+  _Importer(this.doc, {this.sampleResponses = false});
 
   final Map doc;
+
+  /// Give every response without an example one made from its schema.
+  final bool sampleResponses;
   late final bool v2;
   late final CollectionModel col;
   final notes = <String>{};
@@ -176,6 +194,10 @@ class _Importer {
     forRequest: true,
   );
   late final SchemaSampler anySampler = SchemaSampler(resolve: _resolve);
+  late final SchemaSampler responseSampler = SchemaSampler(
+    resolve: _resolve,
+    forRequest: false,
+  );
 
   // Security.
   String? globalUnsupported;
@@ -1155,8 +1177,20 @@ class _Importer {
   // -- responses --
 
   void _responses(RequestModel m, Map op) {
-    _map(op['responses']).forEach((code, raw) {
-      final status = int.tryParse('$code');
+    final responses = _map(op['responses']);
+    final numbered = responses.keys.any((k) => int.tryParse('$k') != null);
+    responses.forEach((code, raw) {
+      var status = int.tryParse('$code');
+      if (status == null && sampleResponses) {
+        // A range answers with its first status; "default" stands in only
+        // for an operation that names no status at all.
+        final range = RegExp(r'^([1-5])XX$').firstMatch('$code'.toUpperCase());
+        if (range != null) {
+          status = int.parse(range.group(1)!) * 100;
+        } else if ('$code' == 'default' && !numbered) {
+          status = 200;
+        }
+      }
       if (status == null) return; // "default" and "2XX" have no one status
       final resp = _deref(raw);
       if (resp == null) return;
@@ -1202,7 +1236,37 @@ class _Importer {
           }
         });
       }
-      if (found.isEmpty) return;
+      var sampled = false;
+      if (found.isEmpty && sampleResponses) {
+        sampled = true;
+        if (v2) {
+          final value = resp['schema'] == null
+              ? null
+              : responseSampler.sample(resp['schema']);
+          if (value != null) {
+            final produces = _list(
+              _list(op['produces']).isNotEmpty
+                  ? op['produces']
+                  : doc['produces'],
+            );
+            final json = produces
+                .where((t) => '$t'.toLowerCase().contains('json'))
+                .firstOrNull;
+            found.add(('${json ?? 'application/json'}', null, value));
+          }
+        } else {
+          final content = _map(resp['content']);
+          final keys = [for (final k in content.keys) '$k'];
+          final mt =
+              keys.where((k) => k.toLowerCase().contains('json')).firstOrNull ??
+              keys.firstOrNull;
+          if (mt != null) {
+            final value = responseSampler.sample(_map(content[mt])['schema']);
+            if (value != null) found.add((mt, null, value));
+          }
+        }
+      }
+      if (found.isEmpty && !sampled) return;
 
       final extra = <KV>[
         for (final e in _map(resp['headers']).entries)
@@ -1213,6 +1277,18 @@ class _Importer {
               description: _text(h['description']),
             ),
       ];
+      if (found.isEmpty) {
+        // Nothing to send (204, or a response the spec does not describe).
+        m.examples.add(
+          ResponseExample(
+            name: base,
+            statusCode: status,
+            statusText: reason,
+            headers: extra,
+          ),
+        );
+        return;
+      }
       final types = found.map((f) => f.$1).toSet();
       for (final (mt, name, value) in found) {
         final json = mt.toLowerCase().contains('json');

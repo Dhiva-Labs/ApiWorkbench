@@ -15,6 +15,7 @@ import 'cookies_dialog.dart';
 import 'export_dialog.dart';
 import 'help_tip.dart';
 import 'import_dialog.dart';
+import 'mock_server_screen.dart';
 import 'logo.dart';
 import 'mode_toggle.dart';
 import 'protocols/protocol_view.dart';
@@ -366,6 +367,22 @@ class _NavRail extends StatelessWidget {
                 'included, plus console.log output from scripts.',
             selected: consoleOpen,
             onTap: onToggleConsole,
+          ),
+          ListenableBuilder(
+            listenable: state.mock,
+            builder: (context, _) => _RailItem(
+              icon: Icons.dns_outlined,
+              label: 'Mock',
+              tooltip: state.mock.running
+                  ? 'Mock server (running on port ${state.mock.port})'
+                  : 'Mock server',
+              help:
+                  'Serve a collection\'s saved response examples from a '
+                  'local address, to build against an API before it exists. '
+                  'A dot shows while it is running.',
+              badge: state.mock.running ? true : null,
+              onTap: () => showMockServer(context),
+            ),
           ),
           _RailItem(
             icon: Icons.cookie_outlined,

@@ -20,6 +20,7 @@ import '../services/var_scopes.dart';
 import '../services/version_history.dart';
 import '../ui/help_tip.dart';
 import 'console_log.dart';
+import 'mock_controller.dart';
 
 /// One open editor tab: a working copy of a request plus its latest response.
 class RequestTab {
@@ -84,6 +85,13 @@ class AppState extends ChangeNotifier {
 
   /// Every exchange and script line, for the console panel.
   final ConsoleLog console = ConsoleLog();
+
+  /// The built-in mock server (nothing is allocated until it is started).
+  late final MockController mock = MockController(
+    collectionById: collectionById,
+    variablesFor: (c) => scopesFor(c.id).resolve(),
+    workspace: this,
+  );
   StreamSubscription<Object>? _exchangeSub;
 
   /// Injected in tests so the sound library lives in a temp directory.
@@ -99,6 +107,7 @@ class AppState extends ChangeNotifier {
     for (final t in tabs) {
       _closeSession(t);
     }
+    mock.dispose();
     http.dispose();
     scripts?.dispose();
     console.dispose();
