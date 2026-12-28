@@ -18,6 +18,7 @@ import 'export_dialog.dart';
 import 'help_tip.dart';
 import 'import_dialog.dart';
 import 'mock_server_screen.dart';
+import 'settings/about_section.dart';
 import 'settings/network_section.dart';
 import 'settings/secret_storage_notice.dart';
 
@@ -193,9 +194,7 @@ Future<void> showSettingsDialog(BuildContext context) async {
   final connectCtrl = TextEditingController(text: '${s.connectTimeoutS}');
   final receiveCtrl = TextEditingController(text: '${s.receiveTimeoutS}');
   final redirectsCtrl = TextEditingController(text: '${s.maxRedirects}');
-  final scriptTimeoutCtrl = TextEditingController(
-    text: '${s.scriptTimeoutMs}',
-  );
+  final scriptTimeoutCtrl = TextEditingController(text: '${s.scriptTimeoutMs}');
 
   AppSettings snapshot() => AppSettings(
     verifySsl: verifySsl,
@@ -623,6 +622,12 @@ Future<void> showSettingsDialog(BuildContext context) async {
                       ),
                     ],
                   ],
+                ),
+                _section(
+                  Icons.info_outline,
+                  'About',
+                  help: 'The version of this copy.',
+                  const [AboutSection()],
                 ),
               ],
             ),

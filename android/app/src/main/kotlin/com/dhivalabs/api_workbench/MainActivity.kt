@@ -1,6 +1,7 @@
 package com.dhivalabs.api_workbench
 
 import android.media.MediaPlayer
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -22,6 +23,26 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Which app installed this one (Google Play or something else), so the
+        // "Rate" link in Settings only appears for a copy that came from Play.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "apiworkbench/app")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "installer") {
+                    val installer: String? = try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            packageManager.getInstallSourceInfo(packageName).installingPackageName
+                        } else {
+                            @Suppress("DEPRECATION")
+                            packageManager.getInstallerPackageName(packageName)
+                        }
+                    } catch (e: Exception) {
+                        null
+                    }
+                    result.success(installer)
+                } else {
+                    result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "apiworkbench/sound")
             .setMethodCallHandler { call, result ->
                 if (call.method == "play") {
