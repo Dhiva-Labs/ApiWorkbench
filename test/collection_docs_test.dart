@@ -273,6 +273,57 @@ void main() {
     });
   });
 
+  test('Markdown: a method with backticks or HTML stays inside its badge', () {
+    final c = CollectionModel(
+      name: 'T',
+      requests: [
+        RequestModel(name: 'x', method: 'GET` <img src=x onerror=alert(1)> `'),
+      ],
+    );
+    final out = buildCollectionMarkdown(c, generatedAt: at);
+    // The code span is delimited by more backticks than the method holds, in
+    // the contents list and in the heading.
+    const badge = '`` GET` <IMG SRC=X ONERROR=ALERT(1)> ` ``';
+    expect(out, contains('- $badge [x](#sec-1)'));
+    expect(out, contains('<a id="sec-1"></a>$badge x'));
+    expect(out, isNot(contains('`GET` <IMG')));
+  });
+
+  test('form fields named like credentials are masked, as in the samples', () {
+    final c = CollectionModel(
+      name: 'T',
+      requests: [
+        RequestModel(
+          name: 'Token',
+          method: 'POST',
+          url: 'https://auth.example.com/token',
+          bodyType: BodyType.formUrlEncoded,
+          formFields: [
+            KV(key: 'grant_type', value: 'password'),
+            KV(key: 'username', value: 'ada'),
+            KV(key: 'password', value: 'form-password-1'),
+            KV(key: 'client_secret', value: 'form-client-secret-2'),
+            KV(key: 'refresh_token', value: '{{refresh}}'),
+          ],
+        ),
+      ],
+    );
+    for (final out in [
+      buildCollectionMarkdown(c, generatedAt: at),
+      buildCollectionHtml(c, generatedAt: at),
+    ]) {
+      expect(out, isNot(contains('form-password-1')));
+      expect(out, isNot(contains('form-client-secret-2')));
+      expect(out, contains('ada'));
+      // A variable reference is not a secret.
+      expect(out, contains('{{refresh}}'));
+    }
+    final md = buildCollectionMarkdown(c, generatedAt: at);
+    expect(md, contains('| password | $docMask |'));
+    expect(md, contains('| client\\_secret | $docMask |'));
+    expect(md, contains('| grant\\_type | password |'));
+  });
+
   test('an empty collection still produces valid documents', () {
     final c = CollectionModel(name: 'Empty');
     final html = buildCollectionHtml(c, generatedAt: at);

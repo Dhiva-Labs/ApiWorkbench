@@ -119,22 +119,31 @@ WorkspaceImport parseWorkspaceJson(String raw) {
       'The file is not an ApiWorkbench workspace export.',
     );
   }
-  final format = decoded['format'] as int? ?? 0;
-  if (format > workspaceFormatVersion) {
+  try {
+    final format = decoded['format'] as int? ?? 0;
+    if (format > workspaceFormatVersion) {
+      throw FormatException(
+        'This export uses format v$format; this app understands up to '
+        'v$workspaceFormatVersion. Update ApiWorkbench.',
+      );
+    }
+    return WorkspaceImport(
+      (decoded['collections'] as List<dynamic>? ?? [])
+          .map((e) => CollectionModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      (decoded['environments'] as List<dynamic>? ?? [])
+          .map((e) => EnvironmentModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      globals: (decoded['globals'] as List<dynamic>? ?? [])
+          .map((e) => KV.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  } on TypeError catch (e) {
+    // A field of the wrong kind ("method": 1, "requests": {}): an export
+    // edited by hand or cut short.
     throw FormatException(
-      'This export uses format v$format; this app understands up to '
-      'v$workspaceFormatVersion. Update ApiWorkbench.',
+      'The workspace export cannot be read: a field holds the wrong kind '
+      'of value ($e).',
     );
   }
-  return WorkspaceImport(
-    (decoded['collections'] as List<dynamic>? ?? [])
-        .map((e) => CollectionModel.fromJson(e as Map<String, dynamic>))
-        .toList(),
-    (decoded['environments'] as List<dynamic>? ?? [])
-        .map((e) => EnvironmentModel.fromJson(e as Map<String, dynamic>))
-        .toList(),
-    globals: (decoded['globals'] as List<dynamic>? ?? [])
-        .map((e) => KV.fromJson(e as Map<String, dynamic>))
-        .toList(),
-  );
 }

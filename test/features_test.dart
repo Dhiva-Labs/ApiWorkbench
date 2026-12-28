@@ -69,6 +69,110 @@ void main() {
       expect(md, isNot(contains('also-secret')));
       expect(md, contains('••••••'));
     });
+
+    test('masks cookies, token headers and credential parameters', () {
+      final r = RequestModel(
+        name: 'Session',
+        method: 'POST',
+        url: 'https://api.x.dev/me?api_key=query-key-123&page=2',
+        params: [
+          KV(key: 'access_token', value: 'param-token-456'),
+          KV(key: 'limit', value: '10'),
+        ],
+        headers: [
+          KV(key: 'Cookie', value: 'sid=cookie-value-789'),
+          KV(key: 'X-Auth-Token', value: 'header-token-012'),
+          KV(key: 'Accept', value: 'application/json'),
+        ],
+        bodyType: BodyType.formUrlEncoded,
+        formFields: [
+          KV(key: 'password', value: 'form-password-345'),
+          KV(key: 'user', value: 'ada'),
+        ],
+      );
+      final res = ResponseData(
+        statusCode: 200,
+        statusMessage: 'OK',
+        headers: const {
+          'set-cookie': ['sid=new-cookie-678; Path=/; HttpOnly'],
+          'x-auth-token': ['response-token-901'],
+          'content-type': ['text/plain'],
+        },
+        bodyBytes: utf8.encode('ok'),
+      );
+      final md = buildMarkdownDoc(r, res);
+      for (final leak in [
+        'query-key-123',
+        'param-token-456',
+        'cookie-value-789',
+        'header-token-012',
+        'form-password-345',
+        'new-cookie-678',
+        'response-token-901',
+      ]) {
+        expect(md, isNot(contains(leak)), reason: leak);
+      }
+      // What is not a credential stays, in the tables and in the cURL block.
+      expect(md, contains('page=2'));
+      expect(md, contains('| limit | 10 |'));
+      expect(md, contains('| Accept | application/json |'));
+      expect(md, contains('| user | ada |'));
+      expect(md, contains('| content-type | text/plain |'));
+      expect(md, contains("-H 'Accept: application/json'"));
+      expect(md, contains("--data-urlencode 'user=ada'"));
+    });
+
+    test('a body or header with backticks or HTML stays text', () {
+      const evil = 'x\n```\n<img src=x onerror=alert(1)>\n# not a heading';
+      final r = RequestModel(
+        name: 'Evil <b>name</b>',
+        method: 'POST',
+        url: 'https://api.x.dev/a`b',
+        headers: [KV(key: 'X-Note', value: 'a|b <script>alert(1)</script>')],
+        bodyType: BodyType.text,
+        body: evil,
+      );
+      final res = ResponseData(
+        statusCode: 200,
+        statusMessage: 'OK` <i>x</i>',
+        headers: const {
+          'x-html': ['<img src=x onerror=alert(2)> | `tick`'],
+        },
+        bodyBytes: utf8.encode(evil),
+      );
+      final md = buildMarkdownDoc(r, res);
+
+      // Outside the fenced blocks and the inline code spans no line holds
+      // a tag, and every fence is closed by one of its own length.
+      final span = RegExp(r'(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)');
+      String? fence;
+      for (final line in md.split('\n')) {
+        final run = RegExp(r'^(`{3,})').firstMatch(line)?.group(1);
+        if (fence == null) {
+          if (run != null) {
+            fence = run;
+          } else {
+            expect(
+              line.replaceAll(span, ''),
+              isNot(contains(RegExp(r'(?<!\\)<[A-Za-z/]'))),
+              reason: 'live HTML outside a code block: $line',
+            );
+          }
+        } else if (line == fence) {
+          fence = null;
+        }
+      }
+      expect(fence, isNull, reason: 'a code block was left open');
+
+      // Both bodies sit in a fence longer than the one they contain.
+      expect(RegExp('````text\n|````\n').allMatches(md).length, greaterThan(1));
+      expect(md, contains('````\n$evil\n````'));
+      expect(md, contains(r'# Evil \<b\>name\</b\>'));
+      expect(md, contains(r'a\|b \<script\>'));
+      expect(md, contains('**POST** ``https://api.x.dev/a`b``'));
+      expect(md, contains('``200 OK` <i>x</i>``'));
+      expect(md, contains(r'\<img src=x onerror=alert(2)\> \| \`tick\`'));
+    });
   });
 
   group('data rows parsing', () {

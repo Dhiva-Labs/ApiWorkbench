@@ -577,6 +577,9 @@ class _FileReader implements _Reader {
       rel = Uri.decodeComponent(docPart);
     } on ArgumentError {
       return (target: null, refused: 'not a valid path');
+    } on FormatException {
+      // Escapes that are well formed but not UTF-8, such as %ff.
+      return (target: null, refused: 'not a valid path');
     }
     if (rel.contains('\\') || rel.contains('\u0000')) {
       return (target: null, refused: 'not a valid path');

@@ -10,8 +10,10 @@
 #   <out-dir>/apiworkbench-cli-<VERSION>-linux-<ARCH>.tar.gz.sha256
 #
 # The archive holds one folder, apiworkbench-cli-<VERSION>-linux-<ARCH>/, with
-# bin/apiworkbench-cli, lib/ (the native library it loads from ../lib), LICENSE
-# and README.txt. It runs from any folder; nothing is installed.
+# bin/apiworkbench-cli, lib/ (the native library it loads from ../lib),
+# assets/js/ (the script sandbox and libraries it reads from ../assets/js;
+# without them no pre-request or test script can run), LICENSE and README.txt.
+# It runs from any folder; nothing is installed.
 set -euo pipefail
 
 PROJ="$(cd "$(dirname "$0")/.." && pwd)"
@@ -32,6 +34,10 @@ NAME="apiworkbench-cli-$VERSION-linux-$ARCH"
   echo "error: $SRC/bin/apiworkbench-cli is missing - run: tool/build_cli.sh" >&2
   exit 1
 }
+[ -f "$PROJ/assets/js/sandbox.js" ] || {
+  echo "error: $PROJ/assets/js/sandbox.js is missing" >&2
+  exit 1
+}
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
@@ -41,11 +47,15 @@ if [ -n "$(ls -A "$SRC/lib" 2> /dev/null)" ]; then
   mkdir -p "$STAGE/$NAME/lib"
   cp -a "$SRC/lib/." "$STAGE/$NAME/lib/"
 fi
+# The script engine reads its sandbox and libraries from files; the archive
+# has no Flutter bundle to find them in, so they go in beside bin/ and lib/.
+mkdir -p "$STAGE/$NAME/assets/js"
+cp "$PROJ"/assets/js/*.js "$PROJ/assets/js/LICENSES.md" "$STAGE/$NAME/assets/js/"
 cp "$PROJ/LICENSE" "$STAGE/$NAME/LICENSE"
 sed "s/@VERSION@/$VERSION/; s/@PLATFORM@/linux $ARCH/" \
   "$PROJ/tool/cli_archive_README.txt" > "$STAGE/$NAME/README.txt"
 chmod 755 "$STAGE/$NAME/bin/apiworkbench-cli"
-chmod 644 "$STAGE/$NAME/LICENSE" "$STAGE/$NAME/README.txt"
+chmod 644 "$STAGE/$NAME/LICENSE" "$STAGE/$NAME/README.txt" "$STAGE/$NAME"/assets/js/*
 
 ARCHIVE="$OUT/$NAME.tar.gz"
 rm -f "$ARCHIVE" "$ARCHIVE.sha256"

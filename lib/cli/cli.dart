@@ -82,6 +82,14 @@ Future<int> runCli(
   } on InputError catch (e) {
     stderrSink.writeln('$cliName: ${e.message}');
     return 2;
+  } catch (e) {
+    // Anything else (a file no importer expected, a bug) would end the
+    // program with a stack trace and exit code 255, which CI reads as a
+    // crash. One line and the "could not run" code instead.
+    stderrSink.writeln(
+      '$cliName: unexpected error: ${'$e'.trim().split('\n').first}',
+    );
+    return 2;
   }
 }
 
@@ -104,12 +112,24 @@ Future<int> _run(
     );
   }
 
-  final engine = engineFactory();
+  // With --no-scripts the scripts are left out on purpose, so no engine
+  // is started.
+  final engine = o.noScripts ? null : engineFactory();
   final warnings = <String>[];
   if (engine == null && _hasScripts(input)) {
+    if (!o.noScripts) {
+      // Skipping the scripts would skip their tests, and the run would pass
+      // having checked nothing.
+      final why = scriptEngineProblem();
+      throw InputError(
+        'This collection has scripts, but the script engine cannot start'
+        '${why == null ? '.' : ': $why'} Pass --no-scripts to run without '
+        'the scripts.',
+      );
+    }
     final w =
-        'warning: this collection has scripts, but this build of $cliName '
-        'has no script engine, so they are skipped.';
+        'warning: this collection has scripts, which are skipped '
+        '(--no-scripts), so their tests are not checked.';
     warnings.add(w);
     err.writeln(w);
   }

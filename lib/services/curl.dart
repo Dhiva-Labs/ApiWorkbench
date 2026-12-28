@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../models/models.dart';
 import 'codegen/codegen.dart' show SnippetField, shQuote;
+import 'codegen/literals.dart' show shMethod;
 import 'codegen/shell.dart' show curlFormOptions;
 
 /// Builds a cURL command from a request (after variable substitution is NOT
@@ -10,7 +11,7 @@ import 'codegen/shell.dart' show curlFormOptions;
 String toCurl(RequestModel r) {
   final b = StringBuffer('curl');
   final method = r.method.toUpperCase();
-  if (method != 'GET') b.write(' -X $method');
+  if (method != 'GET') b.write(' -X ${shMethod(method)}');
 
   var url = r.url.trim();
   final query = r.params

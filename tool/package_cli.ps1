@@ -8,7 +8,9 @@
 #
 # The zip holds one folder, apiworkbench-cli-<Version>-windows-<Arch>\, with
 # bin\apiworkbench-cli.exe, lib\ (the native library it loads from ..\lib),
-# LICENSE and README.txt. It runs from any folder; nothing is installed.
+# assets\js\ (the script sandbox and libraries it reads from ..\assets\js;
+# without them no pre-request or test script can run), LICENSE and README.txt.
+# It runs from any folder; nothing is installed.
 param(
     [string]$CliDir,
     [string]$OutDir,
@@ -34,6 +36,8 @@ if (-not $Version) {
 $name = "apiworkbench-cli-$Version-windows-$Arch"
 $exe = Join-Path $CliDir 'bin\apiworkbench-cli.exe'
 if (-not (Test-Path $exe)) { throw "$exe is missing - run tool\build_cli.ps1" }
+$scripts = Join-Path $proj 'assets\js'
+if (-not (Test-Path (Join-Path $scripts 'sandbox.js'))) { throw "$scripts\sandbox.js is missing" }
 
 $stage = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 $root = Join-Path $stage $name
@@ -45,6 +49,12 @@ try {
     if ((Test-Path $libs) -and (Get-ChildItem $libs -Recurse -File | Select-Object -First 1)) {
         Copy-Item -Recurse $libs (Join-Path $root 'lib')
     }
+    # The script engine reads its sandbox and libraries from files; the zip
+    # has no Flutter bundle to find them in, so they go in beside bin\ and lib\.
+    $assets = Join-Path $root 'assets\js'
+    New-Item -ItemType Directory -Force -Path $assets | Out-Null
+    Copy-Item (Join-Path $scripts '*.js') $assets
+    Copy-Item (Join-Path $scripts 'LICENSES.md') $assets
     Copy-Item (Join-Path $proj 'LICENSE') (Join-Path $root 'LICENSE')
     (Get-Content -Raw (Join-Path $proj 'tool\cli_archive_README.txt')).
         Replace('@VERSION@', $Version).Replace('@PLATFORM@', "windows $Arch") |
