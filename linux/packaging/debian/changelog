@@ -1,3 +1,17 @@
+apiworkbench (1.7.0) noble; urgency=medium
+
+  * Mock server: serve a collection's saved examples from a local address, in
+    the app and with apiworkbench-cli mock (also for OpenAPI files).
+  * Saved data: a damaged data file is kept instead of overwritten, failed
+    saves are shown, and a workspace exported without secrets has none.
+  * Cancel and Stop also stop requests sent by scripts and token fetches.
+  * A POST event stream is no longer sent again when it ends.
+  * The standalone apiworkbench-cli archive and image run scripts.
+  * Lower memory use: version history, message logs, event streams, request
+    history and load reports are bounded.
+
+ -- Dhivakar R <dhivakar1010@gmail.com>  Mon, 28 Dec 2026 23:00:00 +0530
+
 apiworkbench (1.6.2) noble; urgency=medium
 
   * Chaos Mode uses only sounds of our own. Clips you imported yourself stay.

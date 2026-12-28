@@ -12,7 +12,7 @@
 name: apiworkbench
 title: ApiWorkbench
 base: core22
-version: '1.6.2'
+version: '1.7.0'
 summary: Build and test REST, GraphQL, gRPC, WebSocket, SSE and MQTT APIs
 description: |
   Build, send and test API requests on your computer: REST, GraphQL, gRPC,
