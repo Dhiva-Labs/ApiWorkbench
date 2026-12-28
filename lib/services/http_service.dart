@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -55,15 +56,35 @@ class HttpService {
 
   final Map<TransportKey, Dio> _dios = {};
 
-  /// Applies TLS verification, HTTP version, timeouts, proxy and
-  /// certificates. Open connections are closed.
+  /// What connections were last built from (see [_transportOf]).
+  String? _builtFrom;
+
+  /// Applies [settings]. Open connections are closed, and requests in
+  /// flight with them, only when a setting they were built from changed:
+  /// TLS verification, HTTP version, timeouts, proxy or certificates. Any
+  /// other change (the theme, a sound, redirects) is just kept, so saving
+  /// it never aborts a request.
   void configure(AppSettings settings) {
-    for (final d in _dios.values) {
-      d.close(force: true);
+    // Compared as text, not by object: callers also change the settings
+    // they passed before in place and pass them again.
+    final transport = _transportOf(settings);
+    if (transport != _builtFrom) {
+      for (final d in _dios.values) {
+        d.close(force: true);
+      }
+      _dios.clear();
+      _builtFrom = transport;
     }
-    _dios.clear();
     _settings = settings;
   }
+
+  static String _transportOf(AppSettings s) => jsonEncode([
+    s.verifySsl,
+    s.httpVersion.name,
+    s.connectTimeoutS,
+    s.receiveTimeoutS,
+    s.network.toJson(),
+  ]);
 
   static final bool _platformHasNativeH3 =
       Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
@@ -140,9 +161,13 @@ class HttpService {
 
   final Map<String, CancelToken> _inflight = {};
 
+  /// Cancels the request in flight for [tabId], and the token request
+  /// its auth may be making for it.
   void cancel(String tabId) {
-    _inflight.remove(tabId)?.cancel('Cancelled by user');
-    _curl.cancel(tabId);
+    for (final id in [tabId, '$tabId-auth']) {
+      _inflight.remove(id)?.cancel('Cancelled by user');
+      _curl.cancel(id);
+    }
   }
 
   void dispose() {
@@ -158,6 +183,10 @@ class HttpService {
 
   /// Builds [r] with [vars], applies [auth] (default: the request's own) and
   /// sends it, following redirects and auth challenges.
+  ///
+  /// [isCancelled] is asked once the request is ready to go out: [cancel]
+  /// only reaches what is in flight, and a request cancelled while its
+  /// auth was still fetching a token must not be sent after all.
   Future<ResponseData> send(
     RequestModel r,
     Map<String, String> vars, {
@@ -166,6 +195,7 @@ class HttpService {
     void Function()? onAuthUpdated,
     bool record = true,
     String source = 'editor',
+    bool Function()? isCancelled,
   }) async {
     final sw = Stopwatch()..start();
     final PreparedRequest p;
@@ -186,11 +216,18 @@ class HttpService {
         source: 'auth',
       ),
     );
+    final cancelled = isCancelled ?? () => false;
     try {
       await applyAuth(p, authConfig, ctx);
     } on AuthException catch (e) {
       return ResponseData(
-        error: 'Auth: ${e.message}',
+        error: cancelled() ? 'Request cancelled.' : 'Auth: ${e.message}',
+        durationMs: sw.elapsedMilliseconds,
+      );
+    }
+    if (cancelled()) {
+      return ResponseData(
+        error: 'Request cancelled.',
         durationMs: sw.elapsedMilliseconds,
       );
     }
@@ -463,20 +500,22 @@ class HttpService {
       final timeoutS = receive.inMilliseconds % 1000 == 0
           ? '${receive.inSeconds}'
           : (receive.inMilliseconds / 1000).toStringAsFixed(1);
-      final msg = describeNetworkError(e.error) ?? switch (e.type) {
-        DioExceptionType.connectionTimeout =>
-          'Connection timed out (${_settings.connectTimeoutS} s). Check the host and your network.',
-        DioExceptionType.receiveTimeout =>
-          'The server took too long to respond ($timeoutS s).',
-        DioExceptionType.cancel => 'Request cancelled.',
-        DioExceptionType.badCertificate =>
-          'TLS certificate could not be verified: ${e.message}\n'
-              'For a local dev server with a self-signed certificate, disable '
-              '"Verify TLS certificates" in Settings.',
-        DioExceptionType.connectionError =>
-          'Connection failed: ${e.message ?? 'host unreachable'}',
-        _ => e.message ?? e.toString(),
-      };
+      final msg =
+          describeNetworkError(e.error) ??
+          switch (e.type) {
+            DioExceptionType.connectionTimeout =>
+              'Connection timed out (${_settings.connectTimeoutS} s). Check the host and your network.',
+            DioExceptionType.receiveTimeout =>
+              'The server took too long to respond ($timeoutS s).',
+            DioExceptionType.cancel => 'Request cancelled.',
+            DioExceptionType.badCertificate =>
+              'TLS certificate could not be verified: ${e.message}\n'
+                  'For a local dev server with a self-signed certificate, disable '
+                  '"Verify TLS certificates" in Settings.',
+            DioExceptionType.connectionError =>
+              'Connection failed: ${e.message ?? 'host unreachable'}',
+            _ => e.message ?? e.toString(),
+          };
       return ResponseData(error: msg, durationMs: sw.elapsedMilliseconds);
     } catch (e) {
       return ResponseData(

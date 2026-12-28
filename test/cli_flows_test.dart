@@ -157,8 +157,12 @@ pm.test('three ticks', () => {
     ],
   );
 
+  // Exported with its secrets: the flows below need the secret variable.
   String workspace(List<CollectionModel> cols, [List<EnvironmentModel>? e]) =>
-      file('workspace.json', buildWorkspaceJson(cols, e ?? [env()]));
+      file(
+        'workspace.json',
+        buildWorkspaceJson(cols, e ?? [env()], includeSecrets: true),
+      );
 
   test('flows run; every reporter shows the steps, masked', () async {
     final path = workspace([realtime()]);

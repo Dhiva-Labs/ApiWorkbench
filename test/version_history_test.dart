@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:api_workbench/models/models.dart';
@@ -240,13 +241,127 @@ void main() {
         expect(await again.snapshots('c1'), hasLength(1));
         expect(store.reads, contains('history-c1.json'));
 
-        // A change reads the file once, and appends to it.
+        // A change reads the file once more, to append to it: snapshots
+        // are not kept in memory between uses.
+        store.reads.clear();
         c.requests.first.name = 'Renamed';
         again.record([c]);
-        expect(await again.snapshots('c1'), hasLength(2));
+        await again.idle();
         expect(store.reads.where((r) => r == 'history-c1.json'), hasLength(1));
+        expect(await again.snapshots('c1'), hasLength(2));
       },
     );
+
+    test('snapshots are read when asked for, not kept in memory', () async {
+      history.record([col()]);
+      await history.idle();
+      final store = _CountingStore(storage);
+      final again = make(store);
+      expect(await again.snapshots('c1'), hasLength(1));
+      expect(await again.snapshots('c1'), hasLength(1));
+      expect(store.reads.where((r) => r == 'history-c1.json'), hasLength(2));
+    });
+
+    test('the oldest snapshots go when the history grows too large', () async {
+      final c = col();
+      history.record([c]);
+      await history.idle();
+      final one = (await snaps()).single.json.length;
+      // Room for three snapshots of this size, not four.
+      history.maxBytes = one * 3 + one ~/ 2;
+      for (var i = 1; i <= 5; i++) {
+        now = now.add(const Duration(minutes: 5));
+        c.requests.first.name = 'Name $i'; // same length every time
+        history.record([c]);
+      }
+      final kept = await snaps();
+      expect(kept, hasLength(3));
+      expect(kept.first.toCollection().requests.first.name, 'Name 5');
+      expect(kept.last.toCollection().requests.first.name, 'Name 3');
+
+      // The newest state is kept even when it alone is over the limit.
+      history.maxBytes = 1;
+      now = now.add(const Duration(minutes: 5));
+      c.requests.first.name = 'Name 6';
+      history.record([c]);
+      expect(await snaps(), hasLength(1));
+      expect(
+        (await snaps()).single.toCollection().requests.first.name,
+        'Name 6',
+      );
+    });
+
+    test('a write that fails is tried again by the next save', () async {
+      final c = col();
+      final block = Directory('${tmp.path}/apiworkbench/history-c1.json.tmp');
+      Directory('${tmp.path}/apiworkbench').createSync(recursive: true);
+      block.createSync();
+      history.record([c]);
+      await history.idle();
+      expect(await snaps(), isEmpty);
+
+      block.deleteSync();
+      history.record([c]); // unchanged, as after any other save
+      expect(await snaps(), hasLength(1));
+    });
+
+    test('an old file that still holds secrets loses them when read', () async {
+      // As a version from before snapshots left out secrets wrote it.
+      Directory('${tmp.path}/apiworkbench').createSync(recursive: true);
+      final c = col(
+        requests: [
+          RequestModel(
+            id: 'r1',
+            name: 'List',
+            authType: AuthType.bearer,
+            bearerToken: 'hunter2-token',
+          ),
+        ],
+      );
+      File('${tmp.path}/apiworkbench/history-c1.json').writeAsStringSync(
+        jsonEncode({
+          'snapshots': [
+            {'t': 1, 'h': 'old', 's': 'Initial snapshot', 'c': jsonEncode(c)},
+          ],
+        }),
+      );
+      final read = (await history.snapshots('c1')).single;
+      expect(read.json, isNot(contains('hunter2-token')));
+      expect(read.hash, isNot('old'));
+
+      // The next snapshot rewrites the file without them.
+      c.requests.first.name = 'Renamed';
+      history.record([c]);
+      await history.idle();
+      await storage.flush();
+      final text = File(
+        '${tmp.path}/apiworkbench/history-c1.json',
+      ).readAsStringSync();
+      expect(text, isNot(contains('hunter2-token')));
+      expect(jsonDecode(text)['snapshots'], hasLength(2));
+    });
+
+    test('forgetting a deleted collection removes its file', () async {
+      final a = col();
+      final b = col(id: 'c2');
+      history.record([a, b]);
+      await history.idle();
+      final dir = '${tmp.path}/apiworkbench';
+      expect(File('$dir/history-c1.json').existsSync(), isTrue);
+
+      await history.forget('c1');
+      await storage.flush();
+      expect(File('$dir/history-c1.json').existsSync(), isFalse);
+      expect(File('$dir/history-c2.json').existsSync(), isTrue);
+      expect(await storage.readJson(CollectionHistory.indexFile), {
+        'c2': CollectionHistory.hashOf(b),
+      });
+      expect(await history.snapshots('c1'), isEmpty);
+
+      // A collection that comes back with the same id starts a new history.
+      history.record([a]);
+      expect(await snaps(), hasLength(1));
+    });
 
     test('a corrupt history file starts over instead of failing', () async {
       Directory('${tmp.path}/apiworkbench').createSync(recursive: true);
@@ -280,7 +395,7 @@ void main() {
       final s = await history.snapshotNow(c);
       expect(s!.toCollection().requests.first.name, 'Changed');
       expect(await snaps(), hasLength(2));
-      expect(await history.snapshotNow(c), same(s)); // unchanged
+      expect((await history.snapshotNow(c))!.hash, s.hash); // unchanged
       expect(await snaps(), hasLength(2));
     });
   });

@@ -29,6 +29,16 @@ const liveOAuth2TokenParams = {
 /// A value that is only a `{{variable}}`, or nothing: no secret in it.
 final _onlyVariable = RegExp(r'^\s*(\{\{[^{}]+\}\}\s*)?$');
 
+/// The same, with an auth scheme allowed in front, as in a typed
+/// `Authorization: Bearer {{token}}` header.
+final _onlyReference = RegExp(
+  r'^\s*(([A-Za-z][A-Za-z0-9_\-]*\s+)?\{\{[^{}]+\}\}\s*)?$',
+);
+
+/// Whether [value] carries no credential of its own: it is empty, or only
+/// names a variable (`{{token}}`, `Bearer {{token}}`).
+bool holdsNoSecret(String value) => _onlyReference.hasMatch(value);
+
 /// Every attribute name that holds a credential for some auth type. An
 /// auth keeps the attributes of a type it used before, so these are left
 /// out whatever its type is now.
@@ -79,6 +89,5 @@ final _anySecretParam = {
 
 /// What an export says when it left [count] secrets out.
 String secretsLeftOutNote(int count) =>
-    '$count password(s), key(s) or token(s) in auth settings were left '
-    'out; their fields are empty in the file. Include secrets to keep '
-    'them.';
+    '$count password(s), key(s) or token(s) were left out; their fields '
+    'are empty in the file. Include secrets to keep them.';

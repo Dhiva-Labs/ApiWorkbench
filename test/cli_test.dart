@@ -174,10 +174,14 @@ void main() {
     ],
   );
 
+  // Exported with its secrets: the runs below need the secret variable.
   String workspace(
     List<CollectionModel> cols, [
     List<EnvironmentModel> envs = const [],
-  ]) => file('workspace.json', buildWorkspaceJson(cols, envs));
+  ]) => file(
+    'workspace.json',
+    buildWorkspaceJson(cols, envs, includeSecrets: true),
+  );
 
   group('end to end', () {
     test('runs a workspace with an environment and a CSV file', () async {

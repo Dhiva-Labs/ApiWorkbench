@@ -92,7 +92,6 @@ class RunResult {
 class RunnerService extends ChangeNotifier {
   RunnerService(HttpService http, {this.maxResults = 200, ScriptEngine? engine})
     : assert(maxResults > 0),
-      _http = http,
       _executor = RequestExecutor(http, engine: engine);
 
   final int maxResults;
@@ -100,7 +99,6 @@ class RunnerService extends ChangeNotifier {
   bool _starting = false;
   int _generation = 0;
 
-  final HttpService _http;
   final RequestExecutor _executor;
   final String _runId = newId();
 
@@ -153,6 +151,45 @@ class RunnerService extends ChangeNotifier {
     currentIteration = 0;
     notifyListeners();
 
+    // Whatever ends the run, a failure included, it must leave the runner
+    // able to start again.
+    try {
+      await _run(
+        requests,
+        runScopes,
+        generation,
+        collection: collection,
+        iterations: iterations,
+        delayBetween: delayBetween,
+        repeatEvery: repeatEvery,
+        dataRows: dataRows,
+        onResult: onResult,
+        contract: contract,
+        checkContract: checkContract,
+      );
+    } finally {
+      _starting = false;
+      if (!_disposed) {
+        running = false;
+        nextPassAt = null;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _run(
+    List<RequestModel> requests,
+    VarScopes runScopes,
+    int generation, {
+    required CollectionModel? collection,
+    required int iterations,
+    required Duration delayBetween,
+    required Duration? repeatEvery,
+    required List<Map<String, String>>? dataRows,
+    required void Function(ExecResult result, VarScopes scopes)? onResult,
+    required ContractSpec? contract,
+    required bool checkContract,
+  }) async {
     while (running) {
       currentIteration++;
       // Data-driven runs: this iteration's row sits above the environment
@@ -168,19 +205,28 @@ class RunnerService extends ChangeNotifier {
       var steps = 0;
       while (running && index < requests.length && steps++ < maxStepsPerPass) {
         final req = requests[index];
-        final exec = await _executor.execute(
-          req,
-          ExecContext(
-            scopes: runScopes,
-            collection: collection,
-            tabId: 'runner-$_runId',
-            source: 'runner',
-            iteration: currentIteration - 1,
-            iterationCount: repeatEvery == null ? iterations : 0,
-            contract: contract,
-            checkContract: checkContract,
-          ),
-        );
+        ExecResult exec;
+        try {
+          exec = await _executor.execute(
+            req,
+            ExecContext(
+              scopes: runScopes,
+              collection: collection,
+              tabId: 'runner-$_runId',
+              source: 'runner',
+              iteration: currentIteration - 1,
+              iterationCount: repeatEvery == null ? iterations : 0,
+              contract: contract,
+              checkContract: checkContract,
+            ),
+          );
+        } catch (e) {
+          // Listed as a failed request; the run goes on with the next one.
+          exec = ExecResult(
+            response: ResponseData(error: 'The request failed: $e'),
+            sent: req,
+          );
+        }
         if (!running || _disposed || generation != _generation) break;
         onResult?.call(exec, runScopes);
         final res = exec.response;
@@ -211,7 +257,7 @@ class RunnerService extends ChangeNotifier {
         results.add(result);
         notifyListeners();
         if (delayBetween > Duration.zero && running) {
-          await Future<void>.delayed(delayBetween);
+          await _wait(delayBetween);
         }
         index = _nextIndex(requests, index, exec.next);
       }
@@ -222,19 +268,28 @@ class RunnerService extends ChangeNotifier {
       if (repeatEvery != null) {
         nextPassAt = DateTime.now().add(repeatEvery);
         notifyListeners();
-        // Sleep in short slices so Stop reacts quickly.
-        while (running && DateTime.now().isBefore(nextPassAt!)) {
-          await Future<void>.delayed(const Duration(milliseconds: 200));
-        }
+        await _wait(repeatEvery);
         nextPassAt = null;
       }
     }
+  }
 
-    _starting = false;
-    if (_disposed) return;
-    running = false;
-    nextPassAt = null;
-    notifyListeners();
+  /// Ended by [stop], so a stopped run is over at once and the next Run
+  /// is not ignored while the old one sleeps.
+  Completer<void>? _waiting;
+
+  /// Waits for [d], or until [stop] is called.
+  Future<void> _wait(Duration d) async {
+    final waiting = _waiting = Completer<void>();
+    final timer = Timer(d, () {
+      if (!waiting.isCompleted) waiting.complete();
+    });
+    try {
+      await waiting.future;
+    } finally {
+      timer.cancel();
+      if (identical(_waiting, waiting)) _waiting = null;
+    }
   }
 
   /// Index of the request after [current]: the one named (or with the id)
@@ -255,8 +310,9 @@ class RunnerService extends ChangeNotifier {
   void stop() {
     if (!running) return;
     running = false;
-    _http.cancel('runner-$_runId');
-    _executor.cancelFlow('runner-$_runId', 'Stopped.');
+    _executor.cancel('runner-$_runId', 'Stopped.');
+    final waiting = _waiting;
+    if (waiting != null && !waiting.isCompleted) waiting.complete();
     notifyListeners();
   }
 

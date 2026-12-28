@@ -27,6 +27,47 @@ void main() {
     expect(jsonPathFound(jsonAtPath(root, 'data.items[5]')), isFalse);
   });
 
+  test('jsonEquals compares objects and arrays as JSON', () {
+    AssertionModel eq(String path, String expected) => AssertionModel(
+      kind: AssertKind.jsonEquals,
+      target: path,
+      expected: expected,
+    );
+    final out = evaluateAssertions(
+      _req([
+        eq('user.tags', '["a","b"]'),
+        eq('user.tags', '[ "a", "b" ]'),
+        eq('user.address', '{ "zip": 600001.0, "city": "Chennai" }'),
+        eq(
+          'user',
+          '{"empty":{},"address":{"zip":600001,"city":"Chennai"},'
+              '"tags":["a","b"]}',
+        ),
+        eq('user.empty', '{}'),
+        // Not equal: order in an array, a missing key, text that is no JSON.
+        eq('user.tags', '["b","a"]'),
+        eq('user.address', '{"city":"Chennai"}'),
+        eq('user.tags', '[a, b]'),
+      ]),
+      _resp(
+        body:
+            '{"user":{"tags":["a","b"],'
+            '"address":{"city":"Chennai","zip":600001},"empty":{}}}',
+      ),
+    );
+    expect(out.map((o) => o.pass), [
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    expect(out[5].message, 'expected "["b","a"]", got "["a","b"]"');
+  });
+
   test('statusEquals pass and fail', () {
     final r = _req([
       AssertionModel(kind: AssertKind.statusEquals, expected: '200'),

@@ -431,8 +431,8 @@ class AppState extends ChangeNotifier {
   }
 
   void closeTab(int index) {
-    http.cancel(tabs[index].id);
-    executor.cancelFlow(_flowTabId(tabs[index]), 'The tab was closed.');
+    executor.cancel(tabs[index].id);
+    executor.cancel(_flowTabId(tabs[index]), 'The tab was closed.');
     _closeSession(tabs[index]);
     tabs.removeAt(index);
     if (tabs.isEmpty) {
@@ -619,6 +619,7 @@ class AppState extends ChangeNotifier {
       HistoryEntry(
         request: tab.request.clone()
           ..examples = []
+          ..body = historyBody(tab.request.body)
           ..untrustedScripts = untrusted,
         statusCode: res.statusCode,
         durationMs: res.durationMs,
@@ -632,7 +633,7 @@ class AppState extends ChangeNotifier {
 
   void cancelActive() {
     final tab = activeTab;
-    if (tab != null) http.cancel(tab.id);
+    if (tab != null) executor.cancel(tab.id);
   }
 
   // ---------------- Flows ----------------
@@ -683,8 +684,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// Stops [tab]'s running flow.
-  void stopFlow(RequestTab tab) =>
-      executor.cancelFlow(_flowTabId(tab), 'Stopped.');
+  void stopFlow(RequestTab tab) => executor.cancel(_flowTabId(tab), 'Stopped.');
 
   // ---------------- Collections ----------------
 
@@ -703,6 +703,8 @@ class AppState extends ChangeNotifier {
   void deleteCollection(CollectionModel c) {
     collections.remove(c);
     _persistCollections();
+    // Its version history goes with it, or the file would stay for good.
+    collectionHistory.forget(c.id);
   }
 
   /// Saves the active tab's request into [collection] (updating in place if it

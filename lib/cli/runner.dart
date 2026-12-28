@@ -114,9 +114,7 @@ class CliRunner {
         if (limit != null) {
           timer = Timer(limit, () {
             timedOut = true;
-            http.cancel(_tabId);
-            http.cancel('$_tabId-script');
-            executor.cancelFlow(_tabId, _timedOut(limit));
+            executor.cancel(_tabId, _timedOut(limit));
           });
         }
         final ExecResult exec;

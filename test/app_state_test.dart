@@ -131,6 +131,50 @@ void main() {
     expect(reloaded.collections.single.variables.length, 2);
   });
 
+  test('history keeps a shortened copy of a long body', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((req) async {
+      await req.drain<void>();
+      req.response.write('ok');
+      await req.response.close();
+    });
+    final state = await loadedState(tmp);
+    final body = 'x' * (historyBodyLimit + 1000);
+    state.activeTab!.request
+      ..method = 'POST'
+      ..url = 'http://127.0.0.1:${server.port}/big'
+      ..bodyType = BodyType.text
+      ..body = body;
+    await state.sendActive();
+    expect(state.activeTab!.response!.statusCode, 200);
+    expect(state.activeTab!.request.body, body, reason: 'the tab keeps it all');
+
+    final kept = state.history.single.request.body;
+    expect(kept.length, historyBodyLimit + historyBodyNote.length);
+    expect(kept, endsWith(historyBodyNote));
+
+    await state.flushPending();
+    final reloaded = await loadedState(tmp);
+    expect(reloaded.history.single.request.body, kept);
+  });
+
+  test('deleting a collection deletes its version history', () async {
+    final state = await loadedState(tmp);
+    final keep = state.addCollection('Keep');
+    final gone = state.addCollection('Gone');
+    await state.flushPending();
+    File file(CollectionModel c) =>
+        File('${tmp.path}/apiworkbench/history-${c.id}.json');
+    expect(file(keep).existsSync(), isTrue);
+    expect(file(gone).existsSync(), isTrue);
+
+    state.deleteCollection(gone);
+    await state.flushPending();
+    expect(file(keep).existsSync(), isTrue);
+    expect(file(gone).existsSync(), isFalse);
+  });
+
   test(
     'saving keeps the request in its place and moves it between collections',
     () async {
