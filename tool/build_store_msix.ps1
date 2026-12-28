@@ -8,17 +8,7 @@
 # is ApiWorkbench-arm64.msix in build\windows\arm64\runner\Release. -OutDir
 # writes the package there instead.
 #
-# The Store build leaves out the third-party meme clips (assets/sounds/meme/),
-# whose rights belong to others. Every other build (Linux, snap, deb, Android,
-# a plain `flutter build windows`) keeps them.
-#
-# 1. pubspec.yaml is copied aside and the `- assets/sounds/meme/` asset line is
-#    removed, so the clips are not bundled at all.
-# 2. `flutter build windows --dart-define=CHAOS_MEME_SOUNDS=false` builds the
-#    app; kChaosMemeSounds then defaults Chaos Mode to the synthesized sounds
-#    and hides the clips from the sound picker.
-# 3. The bundle is checked for leftovers, `dart run msix:create --store`
-#    packs it, and the original pubspec.yaml is put back in every case.
+# Builds the app, packs it with `dart run msix:create --store`.
 param(
   [ValidateSet('x64', 'arm64')]
   [string]$Arch,
@@ -36,40 +26,18 @@ if (-not $Arch) {
 }
 $release = "build\windows\$Arch\runner\Release"
 
-$pubspec = Join-Path (Get-Location) 'pubspec.yaml'
-$backup = "$pubspec.store-backup"
-$utf8 = New-Object System.Text.UTF8Encoding $false
-$original = [IO.File]::ReadAllText($pubspec)
-$memeLine = '(?m)^[ \t]*- assets/sounds/meme/[ \t]*\r?\n'
-if ($original -notmatch $memeLine) {
-  throw 'pubspec.yaml has no "- assets/sounds/meme/" asset line; update this script.'
+flutter build windows --release
+if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed ($LASTEXITCODE)" }
+
+# msix:create assumes x64 on every host, so the architecture is explicit.
+$msixArgs = @('--store', '--build-windows', 'false', '--architecture', $Arch)
+if ($Arch -ne 'x64') { $msixArgs += @('--output-name', "ApiWorkbench-$Arch") }
+if ($OutDir) {
+  New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+  $msixArgs += @('--output-path', (Resolve-Path $OutDir).Path)
 }
-
-Copy-Item $pubspec $backup -Force
-try {
-  [IO.File]::WriteAllText($pubspec, ($original -replace $memeLine, ''), $utf8)
-
-  flutter build windows --release --dart-define=CHAOS_MEME_SOUNDS=false
-  if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed ($LASTEXITCODE)" }
-
-  $assets = "$release\data\flutter_assets"
-  $leaks = @(Get-ChildItem $assets -Recurse -File | Where-Object { $_.Name -like 'meme_*' })
-  if ($leaks.Count -gt 0) {
-    throw "Meme clips are still in the bundle: $($leaks.FullName -join ', ')"
-  }
-
-  # msix:create assumes x64 on every host, so the architecture is explicit.
-  $msixArgs = @('--store', '--build-windows', 'false', '--architecture', $Arch)
-  if ($Arch -ne 'x64') { $msixArgs += @('--output-name', "ApiWorkbench-$Arch") }
-  if ($OutDir) {
-    New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-    $msixArgs += @('--output-path', (Resolve-Path $OutDir).Path)
-  }
-  dart run msix:create @msixArgs
-  if ($LASTEXITCODE -ne 0) { throw "msix:create failed ($LASTEXITCODE)" }
-} finally {
-  Move-Item $backup $pubspec -Force
-}
+dart run msix:create @msixArgs
+if ($LASTEXITCODE -ne 0) { throw "msix:create failed ($LASTEXITCODE)" }
 
 Get-ChildItem $(if ($OutDir) { $OutDir } else { $release }) -Filter *.msix |
   Format-Table Name, Length, LastWriteTime

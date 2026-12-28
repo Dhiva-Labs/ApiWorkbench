@@ -393,7 +393,7 @@ jobs:
           Stop-Process -Id $p.Id -Force
 
       # Zip first, then the Store package: tool\build_store_msix.ps1 rebuilds
-      # the app without the meme clips, which replaces the Release folder.
+      # the app, which replaces the Release folder.
       - name: Package zip and MSIX
         run: ./tool/package_windows.ps1 -OutDir dist
 
@@ -424,8 +424,7 @@ jobs:
             $tmp = Join-Path $env:RUNNER_TEMP 'zip_apiworkbench.exe'
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
             $m = Get-PeMachine $tmp
-            $memes = @($zip.Entries | Where-Object { $_.Name -like 'meme_*' }).Count
-            'zip: {0} entries, {1} meme clips, apiworkbench.exe 0x{2:X4}' -f $zip.Entries.Count, $memes, $m
+            'zip: {0} entries, apiworkbench.exe 0x{1:X4}' -f $zip.Entries.Count, $m
             if ($m -ne $expected) { throw 'zip holds the wrong architecture' }
           } finally { $zip.Dispose() }
 
@@ -456,13 +455,10 @@ jobs:
             if ($id.ProcessorArchitecture -ne $env:ARCH) { throw "msix ProcessorArchitecture is $($id.ProcessorArchitecture)" }
             if ($id.Name -ne 'Dhiva-Labs.ApiWorkbench') { throw "msix identity is $($id.Name)" }
             if ($id.Publisher -ne 'CN=0F69015A-AA5B-431D-970A-165099309E53') { throw "msix publisher is $($id.Publisher)" }
-            # The Store package must not carry the third-party meme clips.
-            $memes = @($msix.Entries | Where-Object { $_.Name -like 'meme_*' })
-            if ($memes.Count -gt 0) { throw "msix still holds $($memes.Count) meme clips" }
             $tmp = Join-Path $env:RUNNER_TEMP 'msix_apiworkbench.exe'
             [IO.Compression.ZipFileExtensions]::ExtractToFile($msix.GetEntry('apiworkbench.exe'), $tmp, $true)
             $m = Get-PeMachine $tmp
-            'msix: {0} entries, no meme clips, apiworkbench.exe 0x{1:X4}' -f $msix.Entries.Count, $m
+            'msix: {0} entries, apiworkbench.exe 0x{1:X4}' -f $msix.Entries.Count, $m
             if ($m -ne $expected) { throw 'msix holds the wrong architecture' }
           } finally { $msix.Dispose() }
 

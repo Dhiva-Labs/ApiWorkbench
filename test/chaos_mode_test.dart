@@ -103,33 +103,15 @@ void main() {
       expect(s.chaosRules, defaultChaosRules());
     });
 
-    test(
-      'default table maps to the real meme clips',
-      () {
-        final r = defaultChaosRules();
-        expect(r['200'], 'meme_200'); // GTA mission passed
-        expect(r['404'], 'meme_404'); // sad trombone
-        expect(r['403'], 'meme_403'); // FBI open up
-        expect(r['418'], 'meme_418'); // tea kettle
-        expect(r['505'], 'meme_505'); // Windows 98 startup
-        expect(r['301'], 'head_out'); // synth stand-in, clip not findable
-      },
-      skip: !kChaosMemeSounds ? 'build without the meme clips' : false,
-    );
-
-    test(
-      'without the meme clips the defaults are the synthesized set',
-      () {
-        final r = defaultChaosRules();
-        expect(r['200'], 'mission_passed');
-        expect(r['404'], 'fail');
-        expect(r.values.where((v) => v.startsWith('meme_')), isEmpty);
-      },
-      skip: kChaosMemeSounds ? 'build with the meme clips' : false,
-    );
+    test('the defaults are the sounds of our own', () {
+      final r = defaultChaosRules();
+      expect(r['200'], 'mission_passed');
+      expect(r['404'], 'fail');
+      expect(r.values.where((v) => v.startsWith('meme_')), isEmpty);
+    });
 
     test('every default rule points at a bundled builtin', () {
-      final ids = availableBuiltinSounds.map((b) => b.$1).toSet();
+      final ids = builtinSounds.map((b) => b.$1).toSet();
       for (final v in defaultChaosRules().values) {
         expect(ids, contains(v), reason: 'rule sound $v missing');
       }
@@ -149,31 +131,56 @@ void main() {
       expect(s2.chaosRules, custom);
     });
 
-    test('a rule naming a missing meme clip falls back to its class', () {
+    test('customized settings that name a removed clip play our own sound', () {
+      final ids = builtinSounds.map((b) => b.$1).toSet();
       final s = AppSettings.fromJson({
+        'chaosMode': true,
         'chaosRules': {
           '404': 'meme_404',
-          '4xx': 'fail',
+          '500': 'meme_418', // a clip moved to another code
           '2xx': 'meme_200',
           '201': 'mycustom.mp3',
+          '4xx': 'fail',
+          '204': '', // silenced by the user
         },
       });
-      if (kChaosMemeSounds) {
-        expect(s.chaosRules['404'], 'meme_404');
-        expect(soundIdFor(s.chaosRules, 404), 'meme_404');
-      } else {
-        expect(s.chaosRules.containsKey('404'), isFalse);
-        expect(s.chaosRules['2xx'], 'tada');
-        expect(s.chaosRules['201'], 'mycustom.mp3');
-        expect(soundIdFor(s.chaosRules, 404), 'fail');
-        // Rules that reach playback unmigrated fall back the same way.
-        expect(soundIdFor({'404': 'meme_404', '4xx': 'fail'}, 404), 'fail');
-      }
+      expect(s.chaosMode, isTrue);
+      expect(s.chaosRules, {
+        '404': 'fail',
+        '500': 'kettle',
+        '2xx': 'mission_passed',
+        '201': 'mycustom.mp3',
+        '4xx': 'fail',
+        '204': '',
+      });
+      expect(ids, contains(soundIdFor(s.chaosRules, 500)));
     });
 
-    test('the sound library offers only bundled sounds', () {
-      final ids = SoundService().all.map((s) => s.id);
-      expect(ids.any((id) => id.startsWith('meme_')), kChaosMemeSounds);
+    test('every removed clip has a sound of our own', () {
+      final ids = builtinSounds.map((b) => b.$1).toSet();
+      const codes = [
+        200, 201, 204, 302, 304, 400, 401, 403, 404, 405, 408, //
+        409, 410, 418, 422, 429, 500, 501, 502, 503, 504, 505,
+      ];
+      expect(codes, hasLength(22));
+      for (final code in codes) {
+        expect(ids, contains(currentSoundId('meme_$code')), reason: '$code');
+        // Rules that reach playback unmigrated work the same way.
+        expect(ids, contains(soundIdFor({'$code': 'meme_$code'}, code)));
+      }
+      // An imported sound keeps its id, whatever it is called.
+      expect(currentSoundId('meme_mine'), 'meme_mine');
+      expect(currentSoundId('mycustom.mp3'), 'mycustom.mp3');
+    });
+
+    test('the app bundles only the sounds it lists', () {
+      final files = Directory('assets/sounds')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .map((f) => f.path.replaceAll(r'\', '/'));
+      expect(files, unorderedEquals([
+        for (final (_, _, file) in builtinSounds) 'assets/sounds/$file',
+      ]));
     });
   });
 

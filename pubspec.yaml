@@ -94,9 +94,6 @@ flutter:
   # To add assets to your application, add an assets section, like this:
   assets:
     - assets/sounds/
-    # Third-party meme clips for Chaos Mode. tool/build_store_msix.ps1 drops
-    # this line for the Microsoft Store build (see kChaosMemeSounds).
-    - assets/sounds/meme/
     # Script sandbox and the libraries scripts can require() (issue #10).
     - assets/js/
   #   - images/a_dot_burr.jpeg
@@ -143,7 +140,4 @@ msix_config:
   # LAN dev servers. It listens only on 127.0.0.1, briefly, to receive an
   # OAuth 2.0 sign-in redirect. runFullTrust is always added.
   capabilities: internetClient,privateNetworkClientServer
-  # Build the Store package with tool/build_store_msix.ps1: it also leaves
-  # the meme clips out of the bundle. This define covers a plain msix:create.
-  windows_build_args: --dart-define=CHAOS_MEME_SOUNDS=false
   store: true

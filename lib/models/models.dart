@@ -678,25 +678,21 @@ extension HttpVersionPrefLabel on HttpVersionPref {
   };
 }
 
-/// Whether this build bundles the third-party meme clips for Chaos Mode
-/// (assets/sounds/meme/). On by default; the Microsoft Store build turns it
-/// off with --dart-define=CHAOS_MEME_SOUNDS=false and leaves the clips out of
-/// the bundle (tool/build_store_msix.ps1), because their rights belong to
-/// others. Without them Chaos Mode uses the synthesized originals.
-const bool kChaosMemeSounds = bool.fromEnvironment(
-  'CHAOS_MEME_SOUNDS',
-  defaultValue: true,
-);
+/// The clip that a rule saved by version 1.6.1 or older may name, by status
+/// code. Those versions shipped 22 third-party clips, `meme_<code>`; the app
+/// now has only sounds of its own.
+final _oldClipId = RegExp(r'^meme_(\d{3})$');
 
-/// False for a bundled meme clip in a build that leaves the clips out.
-bool chaosSoundAvailable(String id) =>
-    kChaosMemeSounds || !id.startsWith('meme_');
+/// [id] itself, or for a clip of an older version the app's own sound for the
+/// same status code.
+String currentSoundId(String id) {
+  final code = _oldClipId.firstMatch(id)?.group(1);
+  return code == null ? id : _chaosRules[code] ?? id;
+}
 
-/// Default Chaos Mode sound rules — the real meme clips per status code,
-/// synthesized originals as class fallbacks.
+/// The default rules of versions 1.0.0 to 1.6.1, kept to recognize settings
+/// that were never customized.
 const _memeChaosRules = {
-  // exact codes (bundled meme clips; 301 stays synthesized — no good
-  // "imma head out" clip was findable on myinstants)
   '200': 'meme_200',
   '201': 'meme_201',
   '204': 'meme_204',
@@ -728,9 +724,8 @@ const _memeChaosRules = {
   'error': 'alarm',
 };
 
-/// The per-status synthesized set (tool/gen_sounds.dart): the defaults when
-/// the meme clips are not bundled.
-const _synthChaosRules = {
+/// Sounds per status code, all made by tool/gen_sounds.dart.
+const _chaosRules = {
   '200': 'mission_passed',
   '201': 'boom_applause',
   '204': 'crickets',
@@ -761,10 +756,8 @@ const _synthChaosRules = {
   'error': 'alarm',
 };
 
-/// Default Chaos Mode sound rules: the meme clips per status code where the
-/// build bundles them, otherwise the synthesized set.
-Map<String, String> defaultChaosRules() =>
-    Map.of(kChaosMemeSounds ? _memeChaosRules : _synthChaosRules);
+/// Default Chaos Mode sound rules.
+Map<String, String> defaultChaosRules() => Map.of(_chaosRules);
 
 /// Older default rule sets; a saved config that still matches one of these
 /// was never customized and upgrades to the current defaults.
@@ -777,8 +770,8 @@ const legacyChaosRuleSets = [
     '5xx': 'dramatic',
     'error': 'alarm',
   },
-  // v2: per-status synthesized rules
-  _synthChaosRules,
+  // v2: third-party clips per status
+  _memeChaosRules,
 ];
 
 enum ProxyMode { none, system, custom }
@@ -991,28 +984,15 @@ class AppSettings {
   static Map<String, String> _migrateChaosRules(Map<String, dynamic>? raw) {
     if (raw == null) return defaultChaosRules();
     final rules = raw.map((k, v) => MapEntry(k, v.toString()));
-    // An untouched default set (an older one, or the meme set in a build
-    // without the clips) follows this build's defaults.
-    for (final known in [...legacyChaosRuleSets, _memeChaosRules]) {
+    // An untouched default set of an older version follows today's defaults.
+    for (final known in legacyChaosRuleSets) {
       if (rules.length == known.length &&
           known.entries.every((e) => rules[e.key] == e.value)) {
         return defaultChaosRules();
       }
     }
-    if (!kChaosMemeSounds) {
-      // Customized rules that name a clip this build does not have: an exact
-      // code falls back to its class rule, a class rule to this build's
-      // default for that class.
-      final defaults = defaultChaosRules();
-      for (final key in rules.keys.toList()) {
-        if (chaosSoundAvailable(rules[key]!)) continue;
-        if (RegExp(r'^\d{3}$').hasMatch(key)) {
-          rules.remove(key);
-        } else {
-          rules[key] = defaults[key] ?? '';
-        }
-      }
-    }
+    // Customized rules keep everything but the removed clips.
+    rules.updateAll((_, id) => currentSoundId(id));
     return rules;
   }
 }

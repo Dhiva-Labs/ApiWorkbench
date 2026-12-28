@@ -18,76 +18,43 @@ class SoundInfo {
   final bool builtin;
 }
 
-/// (id, display name, bundled asset file under assets/sounds/). The meme
-/// clips live in assets/sounds/meme/ and are left out of builds without
-/// them (see [kChaosMemeSounds]); use [availableBuiltinSounds].
+/// (id, display name, bundled asset file under assets/sounds/). All of them
+/// are made by tool/gen_sounds.dart.
 const builtinSounds = [
-  // the real meme clips (bundled at the user's request)
-  ('meme_200', '🎉 Mission Passed! (GTA) — 200', 'meme/meme_200.mp3'),
-  ('meme_201', '🎊 Vine Boom — 201', 'meme/meme_201.mp3'),
-  ('meme_204', '🦗 Crickets — 204', 'meme/meme_204.mp3'),
-  ('meme_302', '🔄 Slide whistle — 302', 'meme/meme_302.mp3'),
-  ('meme_304', '😐 Windows notification — 304', 'meme/meme_304.mp3'),
-  ('meme_400', '🤦 Bruh — 400', 'meme/meme_400.mp3'),
-  ('meme_401', '🚫 Access Denied — 401', 'meme/meme_401.mp3'),
-  ('meme_403', '👮 FBI OPEN UP! — 403', 'meme/meme_403.mp3'),
-  ('meme_404', '💀 Sad trombone — 404', 'meme/meme_404.mp3'),
-  ('meme_405', '🙅 Nope. — 405', 'meme/meme_405.mp3'),
-  ('meme_408', '⏰ Thinking music — 408', 'meme/meme_408.mp3'),
-  ('meme_409', '⚔️ Metal pipe — 409', 'meme/meme_409.mp3'),
-  ('meme_410', '👻 And it\'s gone — 410', 'meme/meme_410.mp3'),
-  ('meme_418', '🫖 Tea kettle — 418', 'meme/meme_418.mp3'),
-  ('meme_422', '📋 Task failed successfully — 422', 'meme/meme_422.mp3'),
-  ('meme_429', '🚨 Alarm siren — 429', 'meme/meme_429.mp3'),
-  ('meme_500', '🔥 Explosion — 500', 'meme/meme_500.mp3'),
-  ('meme_501', '🚧 Construction — 501', 'meme/meme_501.mp3'),
-  ('meme_502', '🌉 Record scratch — 502', 'meme/meme_502.mp3'),
-  ('meme_503', '🚑 Flatline — 503', 'meme/meme_503.mp3'),
-  ('meme_504', '📞 Ringing forever — 504', 'meme/meme_504.mp3'),
-  ('meme_505', '💾 Windows 98 startup — 505', 'meme/meme_505.mp3'),
-  // synthesized originals (kept as alternates / class fallbacks)
-  ('head_out', '🏃 Imma head out (synth) — 301', 'head_out.wav'),
-  ('tada', 'Ta-da! (synth, 2xx fallback)', 'tada.wav'),
-  ('whoosh', 'Whoosh (synth, 3xx fallback)', 'whoosh.wav'),
-  ('fail', 'Womp womp trombone (synth, 4xx fallback)', 'fail.wav'),
-  ('dramatic', 'Dramatic strings (synth, 5xx fallback)', 'dramatic.wav'),
-  ('alarm', 'Siren (synth, network errors)', 'alarm.wav'),
-  ('mission_passed', 'Mission passed (synth)', 'mission_passed.wav'),
-  ('boom_applause', 'Boom + applause (synth)', 'boom_applause.wav'),
-  ('crickets', 'Crickets (synth)', 'crickets.wav'),
-  ('slide_whistle', 'Slide whistle (synth)', 'slide_whistle.wav'),
-  ('ding', 'Notification ding (synth)', 'ding.wav'),
-  ('bruh', 'Bruh (synth)', 'bruh.wav'),
-  ('access_denied', 'Access denied (synth)', 'access_denied.wav'),
-  ('open_up', 'Open up knocks (synth)', 'open_up.wav'),
-  ('nope', 'Nope (synth)', 'nope.wav'),
-  ('thinking', 'Thinking music (synth)', 'thinking.wav'),
-  ('metal_pipe', 'Metal pipe (synth)', 'metal_pipe.wav'),
-  ('its_gone', 'And it\'s gone (synth)', 'its_gone.wav'),
-  ('kettle', 'Tea kettle (synth)', 'kettle.wav'),
-  ('task_failed', 'Task failed successfully (synth)', 'task_failed.wav'),
-  ('this_is_fine', 'This is fine + boom (synth)', 'this_is_fine.wav'),
-  ('construction', 'Construction (synth)', 'construction.wav'),
-  ('record_scratch', 'Record scratch (synth)', 'record_scratch.wav'),
-  ('flatline', 'Flatline (synth)', 'flatline.wav'),
-  ('phone_ring', 'Phone ringing (synth)', 'phone_ring.wav'),
-  ('retro_startup', 'Retro startup (synth)', 'retro_startup.wav'),
-];
-
-/// The builtin sounds this build bundles.
-final List<(String, String, String)> availableBuiltinSounds = [
-  for (final b in builtinSounds)
-    if (chaosSoundAvailable(b.$1)) b,
+  ('head_out', '🏃 Imma head out — 301', 'head_out.wav'),
+  ('tada', 'Ta-da! (2xx)', 'tada.wav'),
+  ('whoosh', 'Whoosh (3xx)', 'whoosh.wav'),
+  ('fail', 'Womp womp trombone (4xx)', 'fail.wav'),
+  ('dramatic', 'Dramatic strings (5xx)', 'dramatic.wav'),
+  ('alarm', 'Siren (network errors)', 'alarm.wav'),
+  ('mission_passed', 'Mission passed', 'mission_passed.wav'),
+  ('boom_applause', 'Boom + applause', 'boom_applause.wav'),
+  ('crickets', 'Crickets', 'crickets.wav'),
+  ('slide_whistle', 'Slide whistle', 'slide_whistle.wav'),
+  ('ding', 'Notification ding', 'ding.wav'),
+  ('bruh', 'Bruh', 'bruh.wav'),
+  ('access_denied', 'Access denied', 'access_denied.wav'),
+  ('open_up', 'Open up knocks', 'open_up.wav'),
+  ('nope', 'Nope', 'nope.wav'),
+  ('thinking', 'Thinking music', 'thinking.wav'),
+  ('metal_pipe', 'Metal pipe', 'metal_pipe.wav'),
+  ('its_gone', 'And it\'s gone', 'its_gone.wav'),
+  ('kettle', 'Tea kettle', 'kettle.wav'),
+  ('task_failed', 'Task failed successfully', 'task_failed.wav'),
+  ('this_is_fine', 'This is fine + boom', 'this_is_fine.wav'),
+  ('construction', 'Construction', 'construction.wav'),
+  ('record_scratch', 'Record scratch', 'record_scratch.wav'),
+  ('flatline', 'Flatline', 'flatline.wav'),
+  ('phone_ring', 'Phone ringing', 'phone_ring.wav'),
+  ('retro_startup', 'Retro startup', 'retro_startup.wav'),
 ];
 
 /// Resolves which sound id applies to a response. Exact code rules win,
-/// then the status class ('4xx'), then 'error' for transport failures. A
-/// rule naming a meme clip this build does not bundle counts as unset, so an
-/// exact code falls back to its class sound.
+/// then the status class ('4xx'), then 'error' for transport failures.
 String? soundIdFor(Map<String, String> rules, int status, {bool isError = false}) {
   String? pick(String key) {
     final v = rules[key];
-    return (v == null || v.isEmpty || !chaosSoundAvailable(v)) ? null : v;
+    return (v == null || v.isEmpty) ? null : currentSoundId(v);
   }
 
   if (isError || status <= 0) return pick('error');
@@ -154,7 +121,7 @@ class SoundService {
   bool _loaded = false;
 
   List<SoundInfo> get all => [
-        for (final (id, name, _) in availableBuiltinSounds)
+        for (final (id, name, _) in builtinSounds)
           SoundInfo(id: id, name: name, builtin: true),
         ...custom,
       ];
@@ -249,7 +216,7 @@ class SoundService {
   /// assets to disk on first use.
   Future<String?> resolvePath(String id) async {
     final dir = await _base();
-    for (final (bid, _, file) in availableBuiltinSounds) {
+    for (final (bid, _, file) in builtinSounds) {
       if (bid == id) {
         final f = File('${dir.path}/builtin_${file.split('/').last}');
         if (!await f.exists()) {

@@ -172,7 +172,7 @@ Free and open source (MIT), with no account needed.
 - **Chaos Mode** 🎲 — optional (Settings): plays a sound per status class
   (success fanfare, sad trombone on 4xx, dramatic strings on 5xx, siren on
   network errors — original clips), confetti on 2xx, screen-shake on errors,
-  and status emoji. Import your own meme clips from a local file or a
+  and status emoji. Import your own clips from a local file or a
   myinstants.com URL and map them to status classes or exact codes.
 - **Hover help** — every field, tab, button and badge explains itself with a
   short card (title, explanation and an example); long-press on touch screens.
@@ -358,11 +358,8 @@ flutter build apk --release
 flutter build ios --release       # on macOS
 ```
 
-The Microsoft Store package leaves out the third-party meme clips in
-`assets/sounds/meme/`: `tool/build_store_msix.ps1` drops them from the bundle
-and builds with `--dart-define=CHAOS_MEME_SOUNDS=false`, so Chaos Mode uses
-the synthesized sounds there. All other builds keep the clips. On an ARM64
-Windows machine the same script produces `ApiWorkbench-arm64.msix`.
+On an ARM64 Windows machine `tool/build_store_msix.ps1` produces
+`ApiWorkbench-arm64.msix`.
 
 ## Tests
 
