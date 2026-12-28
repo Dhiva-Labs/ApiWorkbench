@@ -313,6 +313,7 @@ class LoadEngine {
   /// preparing the log takes a few awaits, and a second [start] during
   /// them must not begin a second run.
   bool _starting = false;
+  bool _stopBeforeStart = false;
 
   LatencyHistogram _total = LatencyHistogram();
   LatencyHistogram get total => _total;
@@ -394,6 +395,7 @@ class LoadEngine {
     int seqOffset = 0,
   }) async {
     if (running || _starting || _disposed) return;
+    _stopBeforeStart = false;
     _seqStride = seqStride;
     _seqOffset = seqOffset;
     final active = plan.where((s) => s.enabled).toList();
@@ -450,6 +452,7 @@ class LoadEngine {
     final users = config.virtualUsers.clamp(1, LoadTestConfig.maxVirtualUsers);
     final mine = (userCount ?? users).clamp(0, users);
     _begin(active, config, vars, secrets, users: mine);
+    if (_stopBeforeStart) stopping = true;
     _clock
       ..reset()
       ..start();
@@ -730,6 +733,12 @@ class LoadEngine {
 
   /// Lets in-flight requests be cancelled and stops new ones from starting.
   void stop() {
+    if (_starting) {
+      // Asked while the run is still being set up: stop it as soon as it
+      // is, instead of forgetting the request.
+      _stopBeforeStart = true;
+      return;
+    }
     if (!running || stopping) return;
     stopping = true;
     for (final id in _activeTabs.toList()) {

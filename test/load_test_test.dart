@@ -131,13 +131,33 @@ void main() {
       config: LoadTestConfig(virtualUsers: 3, durationSec: 30),
       vars: const {},
     );
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    // Until the first answers are in, however long this machine takes.
+    for (var i = 0; i < 200 && svc.total.count == 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
     svc.stop();
     await run.timeout(const Duration(seconds: 5));
     expect(svc.running, isFalse);
     expect(svc.total.count, greaterThan(0));
     svc.dispose();
   });
+
+  for (final background in [true, false]) {
+    test('Stop pressed in the first instant is not lost '
+        '(${background ? 'background' : 'main'} thread)', () async {
+      final svc = LoadTestService(AppSettings(), background: background);
+      final run = svc.start(
+        plan: [LoadStep(RequestModel(method: 'POST', url: '$base/login'))],
+        config: LoadTestConfig(virtualUsers: 3, durationSec: 30),
+        vars: const {},
+      );
+      svc.stop();
+      await run.timeout(const Duration(seconds: 8));
+      expect(svc.running, isFalse);
+      expect(svc.error, isNull);
+      svc.dispose();
+    });
+  }
 
   test('steps that fail before any I/O still let Stop work', () async {
     // "http://" has no host: the step fails while the request is built,
