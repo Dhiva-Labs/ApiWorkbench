@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 
+import '../../services/json_indent.dart';
 import '../../theme.dart';
 import '../json_view.dart' show bodyMono, jsonSpans;
 import 'find.dart';
@@ -15,9 +16,10 @@ const fullBodyWarnBytes = 5 * 1024 * 1024;
 /// The full body view never decodes more than this; the rest is cut off.
 const fullBodyLimitBytes = 32 * 1024 * 1024;
 
-/// JSON larger than this is shown as received instead of indented, because
-/// parsing it needs several times its size in memory.
-const prettyJsonLimitBytes = 8 * 1024 * 1024;
+/// JSON up to this size is indented: everything the view shows. (Until
+/// 1.7 the limit was 8 MB, because indenting meant parsing the whole body
+/// into objects.)
+const prettyJsonLimitBytes = fullBodyLimitBytes;
 
 /// Work on bodies larger than this runs in a background isolate.
 const _isolateThresholdBytes = 1024 * 1024;
@@ -135,14 +137,10 @@ FullBodyData buildFullBody(List<int> bytes) {
   final lead = text.trimLeft();
   if (shown.length <= prettyJsonLimitBytes &&
       (lead.startsWith('{') || lead.startsWith('['))) {
-    try {
-      final indented = const JsonEncoder.withIndent(
-        '  ',
-      ).convert(jsonDecode(text));
-      pretty = indexRows(indented);
-    } catch (_) {
-      pretty = null;
-    }
+    // Indented as text, without parsing it into objects: that needs the
+    // output and nothing more, where a parse needs many times the body.
+    final indented = indentJson(text);
+    pretty = indented == null ? null : indexRows(indented);
   }
   return FullBodyData(
     raw: indexRows(text),
