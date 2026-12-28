@@ -99,15 +99,22 @@ class HelpHover extends StatelessWidget {
   final Widget child;
 
   /// Icon-only controls (like the navigation rail) keep a plain tooltip
-  /// with just the [title] when hover help is turned off.
+  /// with just the [title] when hover help is turned off. Icon buttons
+  /// without a tooltip of their own always do: the title is the only name
+  /// they have, for a pointer and for a screen reader.
   final bool essential;
+
+  bool get _iconOnly {
+    final c = child;
+    return c is IconButton && c.tooltip == null;
+  }
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
     valueListenable: hoverHelpEnabled,
     builder: (context, on, _) {
       if (on) return _card(context);
-      if (essential && title != null) {
+      if (title != null && (essential || _iconOnly)) {
         return Tooltip(message: title!, child: child);
       }
       return child;

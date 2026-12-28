@@ -454,12 +454,10 @@ class _GrpcEditorState extends State<GrpcEditor> {
         .length;
     // Short panes (phones, the keyboard up) scroll the whole editor at a
     // usable height instead of squeezing its tabs.
-    return LayoutBuilder(
-      builder: (context, box) => box.maxHeight >= 520
-          ? _editor(enabledMetadata)
-          : SingleChildScrollView(
-              child: SizedBox(height: 520, child: _editor(enabledMetadata)),
-            ),
+    return ShortPaneScroll(
+      minHeight: 520,
+      height: 520,
+      child: _editor(enabledMetadata),
     );
   }
 

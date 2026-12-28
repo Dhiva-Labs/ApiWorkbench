@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
 import '../services/assertions.dart' show wantsContract;
@@ -91,6 +92,15 @@ class AppState extends ChangeNotifier {
 
   bool loaded = false;
   bool _disposed = false;
+
+  /// Why the saved data could not be read at start, or null. [loaded] stays
+  /// false; the home screen shows this with [dataFolder] and offers
+  /// [retryLoad].
+  String? loadError;
+
+  /// The folder the data files are in, when the system can tell; found only
+  /// after a failed load, for the message shown with [loadError].
+  String? dataFolder;
 
   @override
   void dispose() {
@@ -187,6 +197,32 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _init() async {
+    try {
+      await _load();
+    } catch (e) {
+      // One file that cannot be read must not leave the app on its spinner
+      // for good: say so instead, and let the user try again.
+      try {
+        final support = await getApplicationSupportDirectory();
+        dataFolder = '${support.path}/apiworkbench'; // as in Storage
+      } catch (_) {}
+      if (_disposed) return;
+      loadError = '$e';
+      notifyListeners();
+    }
+  }
+
+  /// Reads the data folder again after a failed load (see [loadError]).
+  Future<void> retryLoad() async {
+    if (loaded || loadError == null) return;
+    loadError = null;
+    notifyListeners();
+    await _exchangeSub?.cancel();
+    _exchangeSub = null;
+    await _init();
+  }
+
+  Future<void> _load() async {
     collections = await _storage.loadCollections();
     final (envs, activeId) = await _storage.loadEnvironments();
     environments = envs;
@@ -243,8 +279,30 @@ class AppState extends ChangeNotifier {
     if (envs.isNotEmpty) {
       _storage.saveEnvironments(environments, activeEnvironmentId);
     }
+    _refreshTabs({for (final c in cols) c.id});
     notifyListeners();
     return (cols.length, envs.length);
+  }
+
+  /// After the collections [ids] were replaced (a restored version, an
+  /// import of the same collection): open tabs without unsaved edits show
+  /// their request as it is now, and close when it is gone. Otherwise the
+  /// next save would quietly put the old copy back. Tabs with unsaved
+  /// edits are left alone; saving them is the user's own choice.
+  void _refreshTabs(Set<String> ids) {
+    for (var i = tabs.length - 1; i >= 0; i--) {
+      final t = tabs[i];
+      if (t.dirty || !ids.contains(t.sourceCollectionId)) continue;
+      RequestModel? now;
+      for (final r in collectionById(t.sourceCollectionId)!.requests) {
+        if (r.id == t.request.id) now = r;
+      }
+      if (now == null) {
+        closeTab(i);
+      } else {
+        t.request = now.clone(sameId: true);
+      }
+    }
   }
 
   /// Adds the collections and environments of an import (see
@@ -381,6 +439,9 @@ class AppState extends ChangeNotifier {
       newTab();
       return;
     }
+    // Closing a tab to the left moves the active one a place down; keep it
+    // active rather than its right-hand neighbour.
+    if (index < activeTabIndex) activeTabIndex--;
     if (activeTabIndex >= tabs.length) activeTabIndex = tabs.length - 1;
     notifyListeners();
   }

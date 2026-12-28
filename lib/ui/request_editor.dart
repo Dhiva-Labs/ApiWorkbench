@@ -30,8 +30,9 @@ import 'tab_memory.dart';
 /// Response on phones.
 final _selectedTab = Expando<int>('editor tab');
 
-/// The main editor for one request tab. Give it `key: ValueKey(tab.id)` so
-/// text controllers reset when the active tab changes.
+/// The main editor for one request tab. Give it a key that changes with the
+/// tab and with the tab's request object (`ObjectKey(tab.request)`), so the
+/// text controllers start over when either is replaced.
 class RequestEditor extends StatefulWidget {
   const RequestEditor({super.key, required this.tab});
 
@@ -246,14 +247,7 @@ class _RequestEditorState extends State<RequestEditor> {
         ),
       ],
     );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxHeight >= 280) return editor;
-        return SingleChildScrollView(
-          child: SizedBox(height: 360, child: editor),
-        );
-      },
-    );
+    return ShortPaneScroll(minHeight: 280, height: 360, child: editor);
   }
 
   String _counted(String label, List<KV> rows) {
@@ -547,9 +541,15 @@ class _RequestEditorState extends State<RequestEditor> {
   Future<void> _saveDialog(AppState state) async {
     final nameCtrl = TextEditingController(text: req.name);
     final newColCtrl = TextEditingController();
+    // A tab whose collection was deleted starts on the first one instead of
+    // on an id the list no longer has.
     String? selectedId =
-        widget.tab.sourceCollectionId ??
+        state.collectionById(widget.tab.sourceCollectionId)?.id ??
         (state.collections.isNotEmpty ? state.collections.first.id : null);
+    // Save needs somewhere to save to: a new name, or a collection picked.
+    bool canSave() =>
+        newColCtrl.text.trim().isNotEmpty ||
+        state.collectionById(selectedId) != null;
 
     final ok = await showDialog<bool>(
       context: context,
@@ -603,7 +603,8 @@ class _RequestEditorState extends State<RequestEditor> {
                       suffixIcon: HelpTip(
                         state.collections.isEmpty
                             ? 'Collections group saved requests, for example '
-                                  'one per API or project.'
+                                  'one per API or project. Type a name to '
+                                  'save into a new one.'
                             : 'Type a name here to save into a new collection '
                                   'instead of the one picked above.',
                         title: 'New collection',
@@ -614,6 +615,7 @@ class _RequestEditorState extends State<RequestEditor> {
                         minHeight: 32,
                       ),
                     ),
+                    onChanged: (_) => setLocal(() {}),
                   ),
                 ],
               ),
@@ -624,7 +626,7 @@ class _RequestEditorState extends State<RequestEditor> {
                 child: const Text('Cancel'),
               ),
               FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
+                onPressed: canSave() ? () => Navigator.pop(ctx, true) : null,
                 child: const Text('Save'),
               ),
             ],
@@ -855,27 +857,30 @@ class _RequestEditorState extends State<RequestEditor> {
                   },
                 );
                 // Short panes (a phone with the keyboard up) scroll with
-                // fixed-height editors instead of squeezing them.
-                if (box.maxHeight < 300) {
-                  return ListView(
-                    padding: const EdgeInsets.all(12),
-                    children: [
-                      toolbar,
-                      SizedBox(height: 160, child: query),
-                      const SizedBox(height: 8),
-                      SizedBox(height: 110, child: variables),
-                    ],
-                  );
-                }
-                return Padding(
+                // fixed-height editors instead of squeezing them. The
+                // widgets are the same either way and only their sizes
+                // change, so the keyboard opening does not rebuild the box
+                // being typed in.
+                final short = box.maxHeight < 300;
+                Widget pane(int flex, double height, Widget field) => Flexible(
+                  flex: flex,
+                  fit: short ? FlexFit.loose : FlexFit.tight,
+                  child: SizedBox(height: short ? height : null, child: field),
+                );
+                return SingleChildScrollView(
                   padding: const EdgeInsets.all(12),
-                  child: Column(
-                    children: [
-                      toolbar,
-                      Expanded(flex: 3, child: query),
-                      const SizedBox(height: 8),
-                      Expanded(flex: 2, child: variables),
-                    ],
+                  physics: short ? null : const NeverScrollableScrollPhysics(),
+                  child: SizedBox(
+                    height: short ? null : box.maxHeight - 24,
+                    child: Column(
+                      mainAxisSize: short ? MainAxisSize.min : MainAxisSize.max,
+                      children: [
+                        toolbar,
+                        pane(3, 160, query),
+                        const SizedBox(height: 8),
+                        pane(2, 110, variables),
+                      ],
+                    ),
                   ),
                 );
               },

@@ -152,4 +152,100 @@ void main() {
       await state.flushPending();
     },
   );
+
+  test('tabs: closing a tab keeps the active one active', () async {
+    final state = await loadedState(tmp);
+    state.activeTab!.request.name = 'A';
+    for (final n in ['B', 'C', 'D']) {
+      state.newTab(RequestModel(name: n));
+    }
+    String active() => state.activeTab!.request.name;
+
+    state.selectTab(2);
+    state.closeTab(0); // a tab to the left of the active one
+    expect(active(), 'C');
+    expect(state.activeTabIndex, 1);
+
+    state.closeTab(2); // a tab to the right
+    expect(active(), 'C');
+
+    state.closeTab(1); // the active tab, which was the last one
+    expect(active(), 'B');
+    expect(state.tabs.map((t) => t.request.name), ['B']);
+  });
+
+  test('replacing a collection refreshes tabs without unsaved edits', () async {
+    final state = await loadedState(tmp);
+    final c = state.addCollection('Shop');
+    c.requests.addAll([
+      RequestModel(id: 'kept', name: 'Kept', url: 'https://old.test/kept'),
+      RequestModel(id: 'gone', name: 'Gone', url: 'https://old.test/gone'),
+      RequestModel(id: 'edit', name: 'Edited', url: 'https://old.test/edit'),
+    ]);
+    for (final r in c.requests) {
+      state.openRequest(r, collectionId: c.id);
+    }
+    final unrelated = state.tabs.first; // the tab the app started with
+    final kept = state.tabs.firstWhere((t) => t.request.id == 'kept');
+    final edited = state.tabs.firstWhere((t) => t.request.id == 'edit');
+    edited.request.url = 'https://typed.test';
+    state.touchActive(); // the Edited tab is the active one
+
+    // The same collection comes back with other content: a restored
+    // version, or an import of the same workspace.
+    final replacement = CollectionModel(
+      id: c.id,
+      name: 'Shop',
+      requests: [
+        RequestModel(id: 'kept', name: 'Kept', url: 'https://new.test/kept'),
+        RequestModel(id: 'edit', name: 'Edited', url: 'https://new.test/edit'),
+      ],
+    );
+    state.mergeWorkspace([replacement], const []);
+
+    expect(state.tabs, [unrelated, kept, edited]); // Gone was closed
+    expect(state.activeTab, edited);
+    expect(kept.request.url, 'https://new.test/kept');
+    // Saving the refreshed tab keeps what was restored.
+    state.selectTab(state.tabs.indexOf(kept));
+    state.saveActiveTo(replacement);
+    expect(replacement.requests.first.url, 'https://new.test/kept');
+    // Unsaved edits stay in their tab, and saving them is still possible.
+    expect(edited.dirty, isTrue);
+    expect(edited.request.url, 'https://typed.test');
+    state.selectTab(state.tabs.indexOf(edited));
+    state.saveActiveTo(replacement);
+    expect(replacement.requests.last.url, 'https://typed.test');
+  });
+
+  test(
+    'a data file that cannot be read is reported, then read again',
+    () async {
+      // Well-formed JSON of the wrong shape: an entry that is not a collection.
+      final file = File('${tmp.path}/apiworkbench/collections.json');
+      await file.create(recursive: true);
+      await file.writeAsString('[1]');
+
+      final storage = Storage(overrideDir: tmp);
+      storages.add(storage);
+      final state = AppState(storage: storage);
+      states.add(state);
+      for (
+        var i = 0;
+        i < 500 && state.loadError == null && !state.loaded;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(state.loaded, isFalse);
+      expect(state.loadError, isNotNull);
+      expect(await file.readAsString(), '[1]'); // left as it was
+
+      await file.writeAsString('[]');
+      await state.retryLoad();
+      expect(state.loadError, isNull);
+      expect(state.loaded, isTrue);
+      expect(state.tabs, hasLength(1));
+    },
+  );
 }

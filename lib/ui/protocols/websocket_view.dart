@@ -462,6 +462,31 @@ class _SettingsTabState extends State<_SettingsTab> {
     widget.onChanged();
   }
 
+  @override
+  void initState() {
+    super.initState();
+    // A wait left under the minimum (the page was closed with the field
+    // still being typed in) shows as the value that is used.
+    _tidyWaits();
+  }
+
+  /// Puts the reconnect waits within their limits, as loading does, and
+  /// says whether that changed one. Not done while typing: the 2 of 2000
+  /// would at once become 50.
+  bool _tidyWaits() {
+    final first = s.backoffMs.clamp(50, 600000);
+    final longest = s.backoffMaxMs.clamp(50, 3600000);
+    if (first == s.backoffMs && longest == s.backoffMaxMs) return false;
+    s.backoffMs = first;
+    s.backoffMaxMs = longest;
+    return true;
+  }
+
+  /// Leaving a wait field: only a corrected value counts as an edit.
+  void _waitLeft() {
+    if (_tidyWaits()) _change(() {});
+  }
+
   Widget _number(
     String label,
     String help,
@@ -469,6 +494,7 @@ class _SettingsTabState extends State<_SettingsTab> {
     ValueChanged<int> set, {
     String? example,
     String? hint,
+    VoidCallback? onBlur,
   }) => SizedBox(
     width: 200,
     child: HelpField(
@@ -479,6 +505,7 @@ class _SettingsTabState extends State<_SettingsTab> {
       number: true,
       value: '$value',
       onChanged: (v) => _change(() => set(int.tryParse(v) ?? 0)),
+      onBlur: onBlur,
     ),
   );
 
@@ -538,15 +565,17 @@ class _SettingsTabState extends State<_SettingsTab> {
               'How long to wait before the first reconnect attempt. The wait '
                   'doubles after each failure.',
               s.backoffMs,
-              (v) => s.backoffMs = v < 50 ? 50 : v,
+              (v) => s.backoffMs = v,
               example: '1000',
+              onBlur: _waitLeft,
             ),
             _number(
               'Longest wait (ms)',
               'The wait never grows beyond this.',
               s.backoffMaxMs,
-              (v) => s.backoffMaxMs = v < 50 ? 50 : v,
+              (v) => s.backoffMaxMs = v,
               example: '30000',
+              onBlur: _waitLeft,
             ),
           ],
         ),

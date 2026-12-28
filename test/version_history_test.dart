@@ -458,6 +458,42 @@ void main() {
       },
     );
 
+    test('open tabs follow a restore instead of undoing it on save', () async {
+      final c = state.addCollection('Main');
+      c.requests.addAll([
+        RequestModel(id: 'a', name: 'Alpha', url: 'https://x/a'),
+        RequestModel(id: 'b', name: 'Beta', url: 'https://x/b'),
+      ]);
+      state.updateCollections();
+      await state.collectionHistory.flush();
+      final original = (await state.collectionHistory.snapshots(c.id)).first;
+
+      now = now.add(const Duration(seconds: 90));
+      c.requests.first.url = 'https://x/changed';
+      c.requests.add(RequestModel(id: 'n', name: 'New', url: 'https://x/n'));
+      state.updateCollections();
+      await state.collectionHistory.idle();
+      // Tabs opened on the collection as it is before the restore.
+      for (final r in c.requests) {
+        state.openRequest(r, collectionId: c.id);
+      }
+      final alpha = state.tabs.firstWhere((t) => t.request.id == 'a');
+      expect(alpha.request.url, 'https://x/changed');
+
+      final restored = await restoreSnapshot(state, c.id, original);
+      // The tab shows the restored request, and saving it (Ctrl+S) keeps
+      // the restore. The tab of the request that no longer exists is gone.
+      expect(alpha.request.url, 'https://x/a');
+      expect(state.tabs.where((t) => t.request.id == 'n'), isEmpty);
+      state.selectTab(state.tabs.indexOf(alpha));
+      state.saveActiveTo(restored);
+      expect(restored.requests.map((r) => r.url), [
+        'https://x/a',
+        'https://x/b',
+      ]);
+      await state.flushPending();
+    });
+
     test('describeSnapshotTime reads naturally', () {
       final n = DateTime(2026, 10, 31, 15, 0);
       expect(
