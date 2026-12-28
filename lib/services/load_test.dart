@@ -98,6 +98,12 @@ class LoadTestService extends ChangeNotifier {
   double get errorRate => _engine.errorRate;
   double? get progress => _engine.progress;
 
+  /// See [LoadEngine.clientDelayMs].
+  double get clientDelayMs => _engine.clientDelayMs;
+
+  /// From this delay on, the screen says that this computer was the limit.
+  static const clientLimitMs = 5.0;
+
   static const timelineSeconds = LoadEngine.timelineSeconds;
 
   Future<void> start({

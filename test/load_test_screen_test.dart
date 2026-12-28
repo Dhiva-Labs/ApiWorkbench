@@ -74,4 +74,45 @@ void main() {
       await dir.delete(recursive: true);
     });
   });
+
+  testWidgets('a public server is only loaded after the user agrees', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late Directory dir;
+    await tester.runAsync(
+      () async => dir = await Directory.systemTemp.createTemp('aw_load_'),
+    );
+    await tester.pumpWidget(
+      ChangeNotifierProvider(
+        create: (_) => AppState(storage: Storage(overrideDir: dir)),
+        child: MaterialApp(
+          theme: buildTheme(),
+          home: LoadTestScreen(
+            title: 'Demo',
+            requests: [
+              RequestModel(name: 'Local', url: 'http://127.0.0.1:9/ping'),
+              RequestModel(name: 'Far', url: 'https://api.example.com/v1'),
+            ],
+          ),
+        ),
+      ),
+    );
+    for (var round = 0; round < 2; round++) {
+      await tester.tap(find.text('Run'));
+      await tester.pumpAndSettle();
+      expect(find.text('Load test a public server?'), findsOneWidget);
+      expect(find.textContaining('api.example.com'), findsWidgets);
+      expect(find.textContaining('127.0.0.1,'), findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      // Nothing was sent: the button still says Run and there are no results.
+      expect(find.text('Run'), findsOneWidget);
+      expect(find.text('Stop'), findsNothing);
+      expect(find.textContaining('Finished in'), findsNothing);
+    }
+    await tester.runAsync(() => dir.delete(recursive: true));
+  });
 }

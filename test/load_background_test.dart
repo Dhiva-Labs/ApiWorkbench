@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -399,6 +400,43 @@ void main() {
       expect(svc.total.count, 120);
       expect(svc.log!.files, hasLength(1));
     });
+
+    test(
+      'a computer that cannot keep up is reported, a calm one is not',
+      () async {
+        Future<double> run({required bool busy}) async {
+          final svc = LoadTestService(AppSettings(), background: false);
+          addTearDown(svc.dispose);
+          // Holding this thread for 30 ms at a time stands in for a
+          // processor that is too slow for the load.
+          final hog = busy
+              ? Timer.periodic(const Duration(milliseconds: 5), (_) {
+                  final sw = Stopwatch()..start();
+                  while (sw.elapsedMilliseconds < 30) {}
+                })
+              : null;
+          await svc.start(
+            plan: [
+              LoadStep(RequestModel(url: 'http://127.0.0.1:${server.port}/a')),
+            ],
+            config: LoadTestConfig(
+              virtualUsers: 2,
+              durationSec: 1,
+              recordLog: false,
+            ),
+            vars: const {},
+          );
+          hog?.cancel();
+          return svc.clientDelayMs;
+        }
+
+        expect(await run(busy: false), lessThan(LoadTestService.clientLimitMs));
+        expect(
+          await run(busy: true),
+          greaterThan(LoadTestService.clientLimitMs),
+        );
+      },
+    );
 
     test('one thread per 50 users, four at most', () {
       expect(LoadTestService.threadsFor(1), 1);

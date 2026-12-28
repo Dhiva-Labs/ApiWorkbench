@@ -221,6 +221,8 @@ class LoadSnapshot {
   List<String> logPaths = const [];
   int logCount = 0;
   int bodiesDropped = 0;
+  int lateSumMs = 0;
+  int lateBeats = 0;
   List<LoadLogEntry> newEntries = const [];
 
   /// One report for a run that several engines share, each with some of
@@ -255,6 +257,8 @@ class LoadSnapshot {
         ..plannedRequests += p.plannedRequests
         ..durationMs = max(m.durationMs, p.durationMs)
         ..elapsedMs = max(m.elapsedMs, p.elapsedMs)
+        ..lateSumMs += p.lateSumMs
+        ..lateBeats += p.lateBeats
         ..logCount += p.logCount
         ..bodiesDropped += p.bodiesDropped;
       for (var i = 0; i < p.perSecond.length; i++) {
@@ -341,6 +345,18 @@ class LoadEngine {
 
   final _clock = Stopwatch();
   Timer? _ticker;
+  Timer? _lagTimer;
+  static const _beatMs = 50;
+
+  /// Sum and count of how late the engine's own heartbeat fired.
+  int lateSumMs = 0;
+  int lateBeats = 0;
+
+  /// About how long, on average, a finished response waited for this
+  /// computer before its time was taken. A few milliseconds or more mean
+  /// the computer running the test was the limit and the times shown are
+  /// too high (by more than this figure: it only sees part of the wait).
+  double get clientDelayMs => lateBeats == 0 ? 0 : lateSumMs / lateBeats;
   final Set<String> _activeTabs = {};
 
   int get elapsedMs => _mirroredElapsed ?? _clock.elapsedMilliseconds;
@@ -440,6 +456,17 @@ class LoadEngine {
     _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) {
       if (!_disposed) notifyListeners();
     });
+    // How late a timer fires tells how long a finished response waits
+    // before this thread gets to it, which is added to every shown time.
+    // A periodic timer keeps to its timetable: a beat that fires late is
+    // followed by one that fires sooner. So lateness is measured against
+    // the timetable, not against the previous beat.
+    final beat = Stopwatch()..start();
+    _lagTimer = Timer.periodic(const Duration(milliseconds: _beatMs), (t) {
+      final late = beat.elapsedMilliseconds - t.tick * _beatMs;
+      lateSumMs += late > 0 ? late : 0;
+      lateBeats++;
+    });
     notifyListeners();
 
     try {
@@ -453,6 +480,7 @@ class LoadEngine {
     } finally {
       _clock.stop();
       _ticker?.cancel();
+      _lagTimer?.cancel();
       _http?.dispose();
       _http = null;
       // Not awaited: readers of the log wait for the close themselves.
@@ -501,6 +529,8 @@ class LoadEngine {
     perSecond.clear();
     errorsPerSecond.clear();
     _timelineStart = 0;
+    lateSumMs = 0;
+    lateBeats = 0;
     users ??= config.virtualUsers.clamp(1, LoadTestConfig.maxVirtualUsers);
     untilStopped = config.untilStopped;
     durationMs = untilStopped ? 0 : max(0, config.durationSec) * 1000;
@@ -746,6 +776,8 @@ class LoadEngine {
       ..logPaths = [if (l != null) l.file.path]
       ..logCount = l?.count ?? 0
       ..bodiesDropped = l?.bodiesDropped ?? 0
+      ..lateSumMs = lateSumMs
+      ..lateBeats = lateBeats
       ..newEntries = l == null || fresh <= 0
           ? const []
           : l.recent.sublist(l.recent.length - fresh);
@@ -794,6 +826,8 @@ class LoadEngine {
       ..clear()
       ..addAll(s.errorsPerSecond);
     _timelineStart = s.timelineStart;
+    lateSumMs = s.lateSumMs;
+    lateBeats = s.lateBeats;
     if (s.logPaths.isNotEmpty) {
       final l = log ??= LoadLog.reader(
         [for (final p in s.logPaths) File(p)],

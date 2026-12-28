@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../services/load_target.dart';
 import '../services/memory_release.dart';
 import '../services/load_report.dart';
 import '../services/load_test.dart';
@@ -74,8 +75,41 @@ class _LoadTestScreenState extends State<LoadTestScreen> {
       'Live totals for the run. A call passes when all its tests pass, or '
       'with no tests, when its status is below 400.';
 
-  void _start() {
+  /// Public hosts the user has agreed to load in this screen.
+  final Set<String> _agreedHosts = {};
+
+  Future<void> _start() async {
     final app = context.read<AppState>();
+    final vars = app.varsFor(widget.collectionId);
+    final public = publicHostsOf([
+      for (final s in _plan)
+        if (s.enabled) s.request.url,
+    ], vars).where((h) => !_agreedHosts.contains(h)).toList();
+    if (public.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Load test a public server?'),
+          content: Text(
+            'This run sends many requests to ${public.join(', ')}, which '
+            'is not on this computer or a private network. Only load-test '
+            'servers you own or have permission to test.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Run the test'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      _agreedHosts.addAll(public);
+    }
     _svc.start(
       plan: _plan,
       config: _config,
@@ -690,6 +724,25 @@ class _LoadTestScreenState extends State<LoadTestScreen> {
               child: Text(
                 s.logError!,
                 style: TextStyle(fontSize: 12, color: Palette.delete),
+              ),
+            ),
+          if (s.clientDelayMs >= LoadTestService.clientLimitMs)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.speed, size: 16, color: Palette.warning),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'This computer is the limit in this run, not the '
+                      'server: the times shown are too high. Use fewer '
+                      'parallel users or add think time for true times.',
+                      style: TextStyle(fontSize: 12, color: Palette.warning),
+                    ),
+                  ),
+                ],
               ),
             ),
           const SizedBox(height: 8),
