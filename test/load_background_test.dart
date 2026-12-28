@@ -340,7 +340,9 @@ void main() {
 
       final files = log.files;
       svc.dispose();
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      for (var i = 0; i < 100 && files.any((f) => f.existsSync()); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
       expect(files.any((f) => f.existsSync()), isFalse);
     });
 
@@ -384,7 +386,11 @@ void main() {
       }
       svc.dispose();
       await run.timeout(const Duration(seconds: 10));
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      // The file goes once the threads have ended and closed it; on a busy
+      // machine that takes a moment.
+      for (var i = 0; i < 100 && dir.listSync().isNotEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
       expect(dir.listSync(), isEmpty);
     });
 
