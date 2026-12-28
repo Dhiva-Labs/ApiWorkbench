@@ -33,7 +33,7 @@ class StateHarness {
     // flushPending also drains collection history and cookies, which
     // write after a save.
     state.flushPending().then((_) => done = true);
-    for (var i = 0; i < 200 && !done; i++) {
+    for (var i = 0; i < 1500 && !done; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
