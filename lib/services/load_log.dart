@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 /// Which response bodies a load run keeps in its log.
@@ -173,7 +174,11 @@ class LoadLog {
     await dir.create(recursive: true);
     final file = File(
       '${dir.path}${Platform.pathSeparator}'
-      'load-${DateTime.now().microsecondsSinceEpoch}.jsonl',
+      // The time alone is not enough: two threads of one run can start in
+      // the same clock tick (Windows ticks slowly) and would then share,
+      // and truncate, one file.
+      'load-${DateTime.now().microsecondsSinceEpoch}-'
+      '${Random.secure().nextInt(1 << 32).toRadixString(16)}.jsonl',
     );
     return LoadLog._(
       file,

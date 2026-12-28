@@ -95,14 +95,12 @@ void main() {
 
   test('the ids are the ones the packages are built with', () {
     final root = Directory.current.path;
-    expect(
-      File('$root/snap/snapcraft.yaml').readAsStringSync(),
-      contains('name: $snapName\n'),
-    );
-    expect(
-      File('$root/pubspec.yaml').readAsStringSync(),
-      contains('identity_name: $msixIdentity'),
-    );
+    // Line by line: a Windows checkout ends its lines differently.
+    List<String> lines(String path) => [
+      for (final l in File('$root/$path').readAsLinesSync()) l.trim(),
+    ];
+    expect(lines('snap/snapcraft.yaml'), contains('name: $snapName'));
+    expect(lines('pubspec.yaml'), contains('identity_name: $msixIdentity'));
     final gradle = Directory('$root/android/app')
         .listSync()
         .whereType<File>()

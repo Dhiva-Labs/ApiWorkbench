@@ -63,6 +63,25 @@ void main() {
     expect(last, total, reason: 'in the order they were added');
   });
 
+  test(
+    'logs made at the same moment in one folder get files of their own',
+    () async {
+      // The threads of one run do this; on Windows the clock often gives
+      // them the same time.
+      final logs = await Future.wait([
+        for (var i = 0; i < 8; i++) LoadLog.create(dir, BodyCapture.none),
+      ]);
+      expect(logs.map((l) => l.file.path).toSet(), hasLength(8));
+      for (var i = 0; i < logs.length; i++) {
+        logs[i].add(_entry(i + 1));
+      }
+      for (final l in logs) {
+        await l.close();
+        expect(await l.file.readAsLines(), hasLength(1));
+      }
+    },
+  );
+
   test('a short run reaches the file on close', () async {
     final log = await LoadLog.create(dir, BodyCapture.none);
     for (var i = 1; i <= 3; i++) {

@@ -247,7 +247,7 @@ class MockServer {
     try {
       if (_active > config.maxActive) {
         status = 503;
-        sent = await _plain(req, 503, 'The mock server is busy.', close: true);
+        sent = _plain(req, 503, 'The mock server is busy.', close: true);
         return;
       }
       final method = req.method.toUpperCase();
@@ -259,7 +259,6 @@ class MockServer {
         res.statusCode = 204;
         _corsHeaders(req, res, preflight: true);
         res.headers.contentLength = 0;
-        await res.close();
         return;
       }
 
@@ -271,7 +270,7 @@ class MockServer {
             .toList(growable: false);
       } catch (_) {
         status = 400;
-        sent = await _plain(req, 400, 'The request path cannot be decoded.');
+        sent = _plain(req, 400, 'The request path cannot be decoded.');
         return;
       }
       final match = table.match(method, segments);
@@ -282,13 +281,13 @@ class MockServer {
         if (allowed.isNotEmpty) {
           status = 405;
           res.headers.set('allow', allowed.join(', '));
-          sent = await _json(res, 405, {
+          sent = _json(res, 405, {
             'error': 'No example for ${req.method} on this path.',
             'allowed': allowed,
           });
         } else {
           status = 404;
-          sent = await _json(res, 404, {
+          sent = _json(res, 404, {
             'error': 'No mock route matches ${req.method} ${req.uri.path}.',
             'hint':
                 'Save a response example on a request with this method and '
@@ -321,12 +320,7 @@ class MockServer {
         requestBody = await _readBody(req);
       } else if (!await _discard(req)) {
         status = 413;
-        sent = await _plain(
-          req,
-          413,
-          'The request body is too large.',
-          close: true,
-        );
+        sent = _plain(req, 413, 'The request body is too large.', close: true);
         return;
       }
 
@@ -342,11 +336,10 @@ class MockServer {
           res.statusCode = wantCode;
           res.reasonPhrase = httpReason(wantCode);
           res.headers.contentLength = 0;
-          await res.close();
           return;
         }
         status = 404;
-        sent = await _json(res, 404, {
+        sent = _json(res, 404, {
           'error': 'This route has no example with that name or id.',
           'examples': [for (final r in match.route.replies) r.name],
         });
@@ -396,15 +389,12 @@ class MockServer {
         res.add(body);
         sent = body.length;
       }
-      await res.close();
     } catch (_) {
-      // The client went away, or the answer could not be written.
-      try {
-        await res.close();
-      } catch (_) {}
+      // The client went away, or the answer could not be prepared.
     } finally {
-      _active--;
       started.stop();
+      // The request is logged before its answer is sent off, so whoever
+      // gets the answer finds it in the log already.
       if (!_stopped) {
         total++;
         if (routePattern != null) matched++;
@@ -423,6 +413,13 @@ class MockServer {
         );
         log.add(hit);
         onHit?.call(hit);
+      }
+      try {
+        await res.close();
+      } catch (_) {
+        // The client went away, or the answer could not be written.
+      } finally {
+        _active--;
       }
     }
   }
@@ -496,12 +493,8 @@ class MockServer {
     }
   }
 
-  Future<int> _plain(
-    HttpRequest req,
-    int status,
-    String text, {
-    bool close = false,
-  }) async {
+  /// Writes a plain-text answer; [_handle] sends it off. Returns its size.
+  int _plain(HttpRequest req, int status, String text, {bool close = false}) {
     final res = req.response;
     final bytes = utf8.encode(text);
     res.statusCode = status;
@@ -510,18 +503,16 @@ class MockServer {
       ..set('content-type', 'text/plain; charset=utf-8')
       ..contentLength = bytes.length;
     res.add(bytes);
-    await res.close();
     return bytes.length;
   }
 
-  Future<int> _json(HttpResponse res, int status, Object data) async {
+  int _json(HttpResponse res, int status, Object data) {
     final bytes = utf8.encode(jsonEncode(data));
     res.statusCode = status;
     res.headers
       ..set('content-type', 'application/json; charset=utf-8')
       ..contentLength = bytes.length;
     res.add(bytes);
-    await res.close();
     return bytes.length;
   }
 
