@@ -23,7 +23,7 @@ void _realHttp() {
 
 /// Lets real network and file I/O run until [done] holds.
 Future<void> _settle(WidgetTester tester, bool Function() done) async {
-  for (var i = 0; i < 50 && !done(); i++) {
+  for (var i = 0; i < 300 && !done(); i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );

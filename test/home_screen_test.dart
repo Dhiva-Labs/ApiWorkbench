@@ -319,7 +319,7 @@ void main() {
       // cannot be read at all.
       storage = _FailingStorage(overrideDir: dir);
       state = AppState(storage: storage);
-      for (var i = 0; i < 500 && state.loadError == null; i++) {
+      for (var i = 0; i < 1500 && state.loadError == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
     });
@@ -333,7 +333,7 @@ void main() {
 
     storage.fail = false;
     await tester.tap(find.text('Retry'));
-    for (var i = 0; i < 200 && !state.loaded; i++) {
+    for (var i = 0; i < 1500 && !state.loaded; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );

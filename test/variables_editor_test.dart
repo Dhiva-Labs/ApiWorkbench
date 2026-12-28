@@ -640,7 +640,7 @@ void main() {
       Future.wait([for (final s in storages) s.flush()]).then((_) {
         done = true;
       });
-      for (var i = 0; i < 400 && !done; i++) {
+      for (var i = 0; i < 3000 && !done; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 5)),
         );

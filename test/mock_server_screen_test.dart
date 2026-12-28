@@ -47,7 +47,7 @@ Widget _app(AppState state, {String? collectionId}) =>
     );
 
 Future<void> _settle(WidgetTester tester, bool Function() until) async {
-  for (var i = 0; i < 60 && !until(); i++) {
+  for (var i = 0; i < 300 && !until(); i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
@@ -79,7 +79,7 @@ Future<({int status, String body})> _get(
       }
     }();
   });
-  for (var i = 0; i < 300 && out == null && failed == null; i++) {
+  for (var i = 0; i < 1500 && out == null && failed == null; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
     );

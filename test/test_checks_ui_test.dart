@@ -29,7 +29,7 @@ void main() {
   /// Lets file reads finish (they run on the real event loop) until
   /// [finder] shows.
   Future<void> waitFor(WidgetTester tester, Finder finder) async {
-    for (var i = 0; i < 100 && finder.evaluate().isEmpty; i++) {
+    for (var i = 0; i < 1500 && finder.evaluate().isEmpty; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );

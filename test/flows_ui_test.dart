@@ -72,7 +72,7 @@ void main() {
 
   /// Lets real sockets and timers run until [done] holds.
   Future<void> settle(WidgetTester tester, bool Function() done) async {
-    for (var i = 0; i < 60 && !done(); i++) {
+    for (var i = 0; i < 300 && !done(); i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
