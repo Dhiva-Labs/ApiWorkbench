@@ -11,7 +11,6 @@ import 'package:grpc/grpc.dart';
 
 import 'descriptors.dart';
 import 'proto_json.dart';
-import 'wire.dart';
 
 /// `host:port` of a server, from what the user typed.
 class GrpcTarget {
@@ -356,7 +355,11 @@ class GrpcInvocation {
             body: _pretty.convert(json),
             size: bytes.length,
           );
-        } on ProtoDecodeException catch (e) {
+        } catch (e) {
+          // Everything, not only ProtoDecodeException: bytes can be well
+          // formed and still hold a value the JSON form cannot express (a
+          // Timestamp outside the range of dates). Uncaught, the message
+          // would vanish from the timeline and the call still end "0 OK".
           _emit(
             GrpcEventKind.error,
             'Could not decode response #$_received',

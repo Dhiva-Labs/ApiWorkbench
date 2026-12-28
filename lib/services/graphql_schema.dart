@@ -85,7 +85,25 @@ fragment TypeRef on __Type {
 ''';
 
 /// Schemas fetched this session, by endpoint URL (variables filled in).
+/// Filled through [cacheGraphqlSchema], which keeps only the latest few.
 final Map<String, GraphqlSchema> graphqlSchemaCache = {};
+
+/// How many schemas [graphqlSchemaCache] holds. A large API's schema is
+/// megabytes of objects, and without a limit every endpoint ever fetched
+/// stays in memory until the app closes.
+const maxCachedGraphqlSchemas = 8;
+
+/// Remembers [schema] for [url], forgetting the schema fetched longest ago
+/// once there are more than [maxCachedGraphqlSchemas].
+void cacheGraphqlSchema(String url, GraphqlSchema schema) {
+  // Removed first, so that fetching again moves the URL to the newest end.
+  graphqlSchemaCache
+    ..remove(url)
+    ..[url] = schema;
+  while (graphqlSchemaCache.length > maxCachedGraphqlSchemas) {
+    graphqlSchemaCache.remove(graphqlSchemaCache.keys.first);
+  }
+}
 
 // ---------------- Schema model ----------------
 
@@ -270,6 +288,20 @@ class GraphqlSchema {
     if (json is! Map) {
       throw const FormatException('The response is not a JSON object.');
     }
+    try {
+      return GraphqlSchema._read(json);
+    } on TypeError {
+      // The readers cast as they go. JSON of another shape (a list where an
+      // object belongs, a number where a name belongs) fails one of those
+      // casts, and callers only expect a FormatException.
+      throw const FormatException(
+        'The response is not an introspection result: a value in it has an '
+        'unexpected type.',
+      );
+    }
+  }
+
+  factory GraphqlSchema._read(Map<dynamic, dynamic> json) {
     final data = json['data'] is Map ? json['data'] as Map : json;
     final schema = data['__schema'];
     if (schema is! Map) {

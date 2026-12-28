@@ -696,8 +696,26 @@ class _Decoder {
   final ProtoJsonCodec codec;
   final bool emitDefaults;
   final bool protoNames;
+  int _depth = 0;
 
+  /// JSON of a [md] message. Messages inside it come back through here, so
+  /// this is where nesting is counted.
   Object? message(MessageDescriptor md, Uint8List bytes) {
+    if (_depth >= maxProtoDepth) {
+      throw ProtoDecodeException(
+        'Messages are nested more than $maxProtoDepth levels deep '
+        '(at ${md.fullName}).',
+      );
+    }
+    _depth++;
+    try {
+      return _message(md, bytes);
+    } finally {
+      _depth--;
+    }
+  }
+
+  Object? _message(MessageDescriptor md, Uint8List bytes) {
     final raw = _fields(md, bytes);
     if (hasSpecialJson(md.fullName)) return _special(md, raw);
     final out = <String, Object?>{};

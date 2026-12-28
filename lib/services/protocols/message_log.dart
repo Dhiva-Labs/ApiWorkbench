@@ -146,16 +146,26 @@ class LogEntry {
 }
 
 /// A bounded, ordered list of [LogEntry]s. The oldest entries are dropped
-/// once [capacity] is exceeded.
+/// once there are more than [capacity] of them, or once their payloads add
+/// up to more than [byteBudget].
 class MessageLog with ChangeSignal {
-  MessageLog({this.capacity = 2000});
+  MessageLog({this.capacity = 2000, this.byteBudget = 32 * 1024 * 1024});
 
   final int capacity;
+
+  /// Payload bytes ([LogEntry.size]) kept in total. Counting entries alone
+  /// does not bound memory: 2000 messages of 1 MB each are 2 GB.
+  final int byteBudget;
   final List<LogEntry> _entries = [];
   int _next = 1;
+  int _bytes = 0;
 
-  /// How many entries were discarded to stay within [capacity].
+  /// How many entries were discarded to stay within [capacity] and
+  /// [byteBudget].
   int dropped = 0;
+
+  /// Payload bytes of the entries held now.
+  int get bytes => _bytes;
 
   List<LogEntry> get entries => List.unmodifiable(_entries);
   int get length => _entries.length;
@@ -186,8 +196,16 @@ class MessageLog with ChangeSignal {
       isError: isError,
     );
     _entries.add(entry);
-    if (_entries.length > capacity) {
-      final extra = _entries.length - capacity;
+    _bytes += entry.size;
+    var extra = _entries.length > capacity ? _entries.length - capacity : 0;
+    for (var i = 0; i < extra; i++) {
+      _bytes -= _entries[i].size;
+    }
+    // The newest entry stays even when it alone is over the budget.
+    while (_bytes > byteBudget && extra < _entries.length - 1) {
+      _bytes -= _entries[extra++].size;
+    }
+    if (extra > 0) {
       _entries.removeRange(0, extra);
       dropped += extra;
     }
@@ -197,6 +215,7 @@ class MessageLog with ChangeSignal {
 
   void clear() {
     _entries.clear();
+    _bytes = 0;
     dropped = 0;
     notify();
   }

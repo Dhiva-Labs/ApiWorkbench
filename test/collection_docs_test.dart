@@ -283,6 +283,44 @@ void main() {
     expect(md, isNot(contains('## Contents')));
   });
 
+  test('an SSE request reconnects by default only when it is a GET', () {
+    String doc(String method, [Map<String, dynamic>? protocol]) =>
+        buildCollectionMarkdown(
+          CollectionModel(
+            name: 'Streams',
+            requests: [
+              RequestModel(
+                name: 'Events',
+                kind: RequestKind.sse,
+                method: method,
+                url: 'https://example.com/events',
+                protocolConfig: protocol,
+              ),
+            ],
+          ),
+          generatedAt: at,
+        );
+    expect(doc('GET'), contains('Reconnect automatically: yes'));
+    expect(doc('POST'), contains('Reconnect automatically: no'));
+    expect(
+      doc('POST', {'reconnect': true}),
+      contains('Reconnect automatically: yes'),
+    );
+    expect(
+      doc('GET', {'reconnect': false}),
+      contains('Reconnect automatically: no'),
+    );
+    // Saved by an earlier version: only `false` was a choice.
+    expect(
+      doc('POST', {'autoReconnect': true}),
+      contains('Reconnect automatically: no'),
+    );
+    expect(
+      doc('GET', {'autoReconnect': false}),
+      contains('Reconnect automatically: no'),
+    );
+  });
+
   test('root requests and nested folders get sensible heading levels', () {
     final html = buildCollectionHtml(sample(), generatedAt: at);
     expect(

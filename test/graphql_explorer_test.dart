@@ -242,4 +242,77 @@ void main() {
       await dir.delete(recursive: true);
     });
   });
+
+  testWidgets('a malformed schema ends the fetch with an error', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    _realHttp();
+    graphqlSchemaCache.clear();
+    late HttpServer server;
+    late Directory dir;
+    late AppState state;
+    var hits = 0;
+    await tester.runAsync(() async {
+      dir = await Directory.systemTemp.createTemp('aw_graphql_odd_');
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((r) async {
+        await r.drain<void>();
+        hits++;
+        // A list of types is expected, not a string.
+        r.response
+          ..headers.contentType = ContentType.json
+          ..write('{"data": {"__schema": {"types": "none"}}}')
+          ..close();
+      });
+      state = AppState(storage: Storage(overrideDir: dir));
+      while (!state.loaded) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    });
+    state.newTab(
+      RequestModel(
+        method: 'POST',
+        url: 'http://127.0.0.1:${server.port}/graphql',
+        bodyType: BodyType.graphql,
+      ),
+    );
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: MaterialApp(theme: buildTheme(), home: const HomeScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final bodyTab = find.descendant(
+      of: find.byType(TabBar),
+      matching: find.text('Body • GraphQL'),
+    );
+    await tester.ensureVisible(bodyTab);
+    await tester.pumpAndSettle();
+    await tester.tap(bodyTab);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fetch schema'));
+    const message =
+        'The response is not an introspection result: a value in it has an '
+        'unexpected type.';
+    await _settle(tester, () => find.text(message).evaluate().isNotEmpty);
+    expect(find.text(message), findsOneWidget);
+    expect(find.text('Fetching schema…'), findsNothing);
+    expect(tester.takeException(), isNull);
+    // The button works again.
+    await tester.tap(find.text('Fetch schema'));
+    await _settle(tester, () => hits == 2);
+    expect(hits, 2);
+    expect(find.text('Fetching schema…'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+    await tester.runAsync(() async {
+      await server.close(force: true);
+      await dir.delete(recursive: true);
+    });
+  });
 }

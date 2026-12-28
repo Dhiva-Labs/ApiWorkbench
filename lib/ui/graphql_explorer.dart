@@ -139,26 +139,36 @@ class _GraphqlToolbarState extends State<GraphqlToolbar> {
     for (final c in state.collections) {
       if (c.requests.any((r) => r.id == widget.request.id)) collection = c;
     }
-    final res = await state.http.send(
-      probe,
-      vars,
-      tabId: 'graphql-schema-${widget.request.id}',
-      auth: resolveAuth(widget.request, collection),
-      source: 'graphql',
-    );
-    if (!mounted) return;
     String? error;
-    if (res.error != null) {
-      error = res.error;
-    } else {
-      try {
-        graphqlSchemaCache[url] = GraphqlSchema.fromIntrospection(res.bodyText);
-      } on FormatException catch (e) {
-        error = res.statusCode >= 400
-            ? 'HTTP ${res.statusCode}: ${e.message}'
-            : e.message;
+    try {
+      final res = await state.http.send(
+        probe,
+        vars,
+        tabId: 'graphql-schema-${widget.request.id}',
+        auth: resolveAuth(widget.request, collection),
+        source: 'graphql',
+      );
+      if (!mounted) return;
+      if (res.error != null) {
+        error = res.error;
+      } else {
+        try {
+          cacheGraphqlSchema(
+            url,
+            GraphqlSchema.fromIntrospection(res.bodyText),
+          );
+        } on FormatException catch (e) {
+          error = res.statusCode >= 400
+              ? 'HTTP ${res.statusCode}: ${e.message}'
+              : e.message;
+        }
       }
+    } catch (e) {
+      // Whatever went wrong, the fetch is over: without this the status
+      // would read "Fetching schema…" and the button stay disabled for good.
+      error = 'Could not read the schema: $e';
     }
+    if (!mounted) return;
     setState(() {
       _fetching = false;
       _error = error;

@@ -549,7 +549,13 @@ class DocBuilder {
           );
         }
       case RequestKind.sse:
-        facts.add('Reconnect automatically: ${_yes(j['autoReconnect'], true)}');
+        // As SseSettings reads it: the saved choice (`reconnect`, or an
+        // older `autoReconnect: false`), else only a GET stream reconnects.
+        final choice = j['reconnect'] is bool
+            ? j['reconnect']
+            : (j['autoReconnect'] == false ? false : null);
+        final get = r.method.toUpperCase() != 'POST';
+        facts.add('Reconnect automatically: ${_yes(choice, get)}');
         final retry = j['defaultRetryMs'];
         if (retry is num) facts.add('Retry delay: $retry ms');
         _facts(facts);

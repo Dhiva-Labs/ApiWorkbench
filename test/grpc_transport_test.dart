@@ -8,6 +8,29 @@ import 'package:grpc/grpc.dart';
 
 import 'support/grpc_echo.dart';
 
+/// Answers echo.Echo/Repeat with the byte strings a test hands it, as they
+/// are.
+class _RawEcho extends Service {
+  _RawEcho(List<List<int>> replies) {
+    $addMethod(
+      ServiceMethod<List<int>, List<int>>(
+        'Repeat',
+        (ServiceCall call, Future<List<int>> request) async* {
+          await request;
+          yield* Stream.fromIterable(replies);
+        },
+        false,
+        true,
+        (b) => b,
+        (b) => b,
+      ),
+    );
+  }
+
+  @override
+  String get $name => 'echo.Echo';
+}
+
 void main() {
   late DescriptorPool pool;
   late Server server;
@@ -154,6 +177,67 @@ void main() {
     expect(() => call.send({'txt': 'x'}), throwsA(isA<ProtoJsonException>()));
     expect(call.sentCount, 0);
     await call.cancel();
+  });
+
+  test('every reply that cannot be decoded is reported as an error', () async {
+    final codec = ProtoJsonCodec(pool);
+    final reply = pool.findMessage('echo.EchoReply')!;
+    // Well-formed bytes whose Timestamp is far outside the range of dates.
+    final at = ProtoWriter()
+      ..tag(1, WireType.varint)
+      ..varint(1000000000000000);
+    final badDate =
+        (ProtoWriter()
+              ..tag(3, WireType.lengthDelimited)
+              ..bytes(at.takeBytes()))
+            .takeBytes();
+    // A string field that claims more bytes than there are.
+    final truncated = [0x0a, 0x05, 0x61];
+    final raw = Server.create(
+      services: [
+        _RawEcho([
+          codec.encode(reply, {'text': 'one'}),
+          badDate,
+          truncated,
+          codec.encode(reply, {'text': 'four'}),
+        ]),
+      ],
+    );
+    await raw.serve(address: InternetAddress.loopbackIPv4, port: 0);
+    final link = GrpcConnection(GrpcTarget('127.0.0.1', raw.port!), tls: false);
+    addTearDown(() async {
+      await link.close();
+      await raw.shutdown();
+    });
+    final events = <GrpcEvent>[];
+    final call = GrpcInvocation.start(
+      connection: link,
+      method: method('Repeat'),
+      codec: codec,
+      onEvent: events.add,
+      emitDefaults: false,
+    );
+    call.send({'text': 'x'});
+    call.end();
+    final status = await call.done;
+    expect(status.ok, isTrue);
+    expect(
+      [
+        for (final e in events)
+          if (e.kind == GrpcEventKind.received || e.kind == GrpcEventKind.error)
+            e.title,
+      ],
+      [
+        'Received #1',
+        'Could not decode response #2',
+        'Could not decode response #3',
+        'Received #4',
+      ],
+    );
+    final errors = events.where((e) => e.kind == GrpcEventKind.error).toList();
+    expect(errors[0].body, contains(base64Encode(badDate)));
+    expect(errors[0].size, badDate.length);
+    expect(errors[1].body, contains('truncated'));
   });
 
   group('reflection', () {

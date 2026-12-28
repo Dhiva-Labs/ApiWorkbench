@@ -333,6 +333,43 @@ void main() {
       expect(req.body, '{"stream":true}');
       await finish(tester, tab);
     });
+
+    testWidgets('reconnecting starts on for GET and off for POST', (
+      tester,
+    ) async {
+      final req = RequestModel(
+        kind: RequestKind.sse,
+        url: 'http://127.0.0.1:${server.port}/events',
+      );
+      final (_, tab) = await pumpPair(tester, req);
+      final reconnect = find.descendant(
+        of: find.widgetWithText(HelpSwitch, 'Reconnect automatically'),
+        matching: find.byType(Switch),
+      );
+      await openTab(tester, 'Settings');
+      expect(tester.widget<Switch>(reconnect).value, isTrue);
+      // Saving another setting does not record a choice about reconnecting.
+      await tester.enterText(field('Default retry (ms)'), '1500');
+      await tester.pump();
+      expect(req.protocolConfig['defaultRetryMs'], 1500);
+      expect(req.protocolConfig.containsKey('reconnect'), isFalse);
+
+      await openTab(tester, 'Body');
+      await tester.tap(find.text('Use POST'));
+      await tester.pumpAndSettle();
+      await openTab(tester, 'Settings');
+      expect(tester.widget<Switch>(reconnect).value, isFalse);
+      expect(SseConfig.fromRequest(req, {}).autoReconnect, isFalse);
+
+      // Switching it on is a choice, and is saved.
+      await tester.ensureVisible(reconnect);
+      await tester.tap(reconnect);
+      await tester.pump();
+      expect(tester.widget<Switch>(reconnect).value, isTrue);
+      expect(req.protocolConfig['reconnect'], isTrue);
+      expect(SseConfig.fromRequest(req, {}).autoReconnect, isTrue);
+      await finish(tester, tab);
+    });
   });
 
   group('Socket.IO tab', () {

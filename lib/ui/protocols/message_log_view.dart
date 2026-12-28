@@ -163,7 +163,8 @@ class _MessageLogViewState extends State<MessageLogView> {
     final parts = [
       filtering ? '$shown of $total messages' : '$total messages',
       if (log.dropped > 0)
-        '${log.dropped} older dropped (limit ${log.capacity})',
+        '${log.dropped} older dropped (limit ${log.capacity} messages or '
+            '${formatSize(log.byteBudget)})',
     ];
     return Container(
       width: double.infinity,

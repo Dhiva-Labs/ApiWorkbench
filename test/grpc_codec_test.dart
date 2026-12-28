@@ -370,6 +370,86 @@ void main() {
         throwsA(isA<ProtoDecodeException>()),
       );
     });
+
+    test('a length near 2^63 is truncated input, not a range error', () {
+      // The length is 2^63 - 1; added to the read position it wraps around.
+      const huge = 'ff ff ff ff ff ff ff ff 7f';
+      expect(
+        () => codec.decode(type('t.Test2'), _hex('12 $huge')),
+        throwsA(isA<ProtoDecodeException>()),
+      );
+      // The same in a field that is skipped.
+      expect(
+        () => codec.decode(type('t.Test1'), _hex('08 01 12 $huge 00')),
+        throwsA(isA<ProtoDecodeException>()),
+      );
+    });
+
+    test('messages may nest $maxProtoDepth levels deep, no deeper', () {
+      final p = buildPool({
+        'n.proto': 'syntax = "proto3"; message Node { Node next = 1; }',
+      });
+      final node = p.findMessage('Node')!;
+      Uint8List nested(int levels) {
+        var bytes = Uint8List(0);
+        for (var i = 0; i < levels; i++) {
+          bytes =
+              (ProtoWriter()
+                    ..tag(1, WireType.lengthDelimited)
+                    ..bytes(bytes))
+                  .takeBytes();
+        }
+        return bytes;
+      }
+
+      // The outermost message is level 1, so 99 fields inside it are fine.
+      Object? json = ProtoJsonCodec(p).decode(node, nested(maxProtoDepth - 1));
+      var depth = 0;
+      while (json is Map && json['next'] != null) {
+        json = json['next'];
+        depth++;
+      }
+      expect(depth, maxProtoDepth - 1);
+      expect(
+        () => ProtoJsonCodec(p).decode(node, nested(maxProtoDepth)),
+        throwsA(
+          isA<ProtoDecodeException>().having(
+            (e) => e.message,
+            'message',
+            contains('nested more than 100 levels deep (at Node)'),
+          ),
+        ),
+      );
+      // Far past the limit the answer is the same, not a stack overflow.
+      expect(
+        () => ProtoJsonCodec(p).decode(node, nested(5000)),
+        throwsA(isA<ProtoDecodeException>()),
+      );
+    });
+
+    test('unknown groups may nest $maxProtoDepth levels deep, no deeper', () {
+      // Field 5 of Test1 is unknown: start-group tags (2b), then their end
+      // tags (2c).
+      Uint8List groups(int levels) => Uint8List.fromList([
+        ...List.filled(levels, 0x2b),
+        ...List.filled(levels, 0x2c),
+      ]);
+      expect(codec.decode(type('t.Test1'), groups(maxProtoDepth)), isEmpty);
+      expect(
+        () => codec.decode(type('t.Test1'), groups(maxProtoDepth + 1)),
+        throwsA(
+          isA<ProtoDecodeException>().having(
+            (e) => e.message,
+            'message',
+            contains('Groups are nested more than 100 levels deep'),
+          ),
+        ),
+      );
+      expect(
+        () => codec.decode(type('t.Test1'), groups(500000)),
+        throwsA(isA<ProtoDecodeException>()),
+      );
+    });
   });
 
   group('well-known types', () {
