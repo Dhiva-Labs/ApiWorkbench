@@ -22,6 +22,48 @@ void main() {
       expect(MessageLog().capacity, 2000);
     });
 
+    test('keeps payloads within the byte budget, oldest dropped first', () {
+      final log = MessageLog(byteBudget: 1000);
+      for (var i = 1; i <= 10; i++) {
+        log.add(Direction.received, bytes: Uint8List(300));
+      }
+      expect(log.length, 3);
+      expect(log.bytes, 900);
+      expect(log.dropped, 7);
+      expect(log[0].seq, 8);
+      // Text counts by its encoded size.
+      log.add(Direction.sent, text: 'é' * 100);
+      expect(log.length, 3);
+      expect(log.bytes, 800);
+      expect(log.dropped, 8);
+      // An entry larger than the whole budget is kept, alone.
+      final big = log.add(Direction.received, text: 'x' * 5000);
+      expect(log.entries, [big]);
+      expect(log.bytes, 5000);
+      expect(log.dropped, 11);
+      log.add(Direction.system, text: 'note');
+      expect(log.entries.single.text, 'note');
+      expect(log.bytes, 4);
+      log.clear();
+      expect(log.bytes, 0);
+      expect(MessageLog().byteBudget, 32 * 1024 * 1024);
+    });
+
+    test('both limits apply together', () {
+      final log = MessageLog(capacity: 5, byteBudget: 100);
+      for (var i = 1; i <= 8; i++) {
+        log.add(Direction.received, text: 'm$i');
+      }
+      expect(log.length, 5);
+      expect(log.dropped, 3);
+      log.add(Direction.received, bytes: Uint8List(95));
+      // Over five entries, then over 100 bytes: m4 goes for the count, m5
+      // and m6 for the bytes.
+      expect(log.entries.map((e) => e.seq), [7, 8, 9]);
+      expect(log.bytes, 99);
+      expect(log.dropped, 6);
+    });
+
     test('notifies on add and clear', () {
       final log = MessageLog();
       var n = 0;
@@ -225,6 +267,22 @@ void main() {
       expect(find.text('retain false'), findsOneWidget);
       expect(find.text('4 messages'), findsOneWidget);
       expect(find.text('01 02 03'), findsOneWidget);
+    });
+
+    testWidgets('the footer says how many older messages were dropped', (
+      tester,
+    ) async {
+      log = MessageLog(capacity: 3, byteBudget: 2048);
+      for (var i = 1; i <= 5; i++) {
+        log.add(Direction.received, text: 'm$i');
+      }
+      await pumpView(tester);
+      expect(
+        find.text('3 messages · 2 older dropped (limit 3 messages or 2.0 KB)'),
+        findsOneWidget,
+      );
+      expect(find.text('m5'), findsOneWidget);
+      expect(find.text('m2'), findsNothing);
     });
 
     testWidgets('expanding a JSON message shows it indented', (tester) async {

@@ -565,6 +565,9 @@ Wrapped: {\$ref: "../schemas/pet.yaml#/Pet"}
         '%2e%2e/%2e%2e/secret.yaml#/Pet': "outside the spec's folder",
         '..%2F..%2Fsecret.yaml#/Pet': "outside the spec's folder",
         r'..\..\secret.yaml#/Pet': 'not a valid path',
+        // Escapes that cannot be decoded: not hex, and not UTF-8.
+        '%zz.yaml#/Pet': 'not a valid path',
+        '%ff.yaml#/Pet': 'not a valid path',
         '${Uri.file(secret)}#/Pet': 'not a relative path',
         '$secret#/Pet': Platform.isWindows
             ? 'not a relative path'

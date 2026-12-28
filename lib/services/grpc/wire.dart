@@ -26,6 +26,11 @@ class ProtoDecodeException implements Exception {
   String toString() => message;
 }
 
+/// How deep messages and groups may nest. Decoding recurses once per
+/// level, so without a limit a few megabytes of nested tags overflow the
+/// stack. 100 is the limit of protobuf's own libraries.
+const maxProtoDepth = 100;
+
 int zigzagEncode(int v) => (v << 1) ^ (v >> 63);
 
 int zigzagDecode(int v) => (v >>> 1) ^ -(v & 1);
@@ -93,6 +98,7 @@ class ProtoReader {
 
   final Uint8List _b;
   int _pos = 0;
+  int _groupDepth = 0;
 
   bool get atEnd => _pos >= _b.length;
   int get position => _pos;
@@ -145,7 +151,9 @@ class ProtoReader {
 
   Uint8List lengthDelimited() {
     final n = varint();
-    if (n < 0 || _pos + n > _b.length) _truncated();
+    // Not `_pos + n > _b.length`: a length near 2^63 would wrap around and
+    // pass.
+    if (n < 0 || n > _b.length - _pos) _truncated();
     final out = Uint8List.sublistView(_b, _pos, _pos + n);
     _pos += n;
     return out;
@@ -154,19 +162,29 @@ class ProtoReader {
   /// The contents of a group whose start tag was just read, up to (not
   /// including) its end tag.
   Uint8List group(int field) {
-    final start = _pos;
-    while (true) {
-      final before = _pos;
-      final (n, wire) = tag();
-      if (wire == WireType.endGroup) {
-        if (n != field) {
-          throw ProtoDecodeException(
-            'Group $field is closed by the end tag of group $n.',
-          );
+    if (_groupDepth >= maxProtoDepth) {
+      throw ProtoDecodeException(
+        'Groups are nested more than $maxProtoDepth levels deep.',
+      );
+    }
+    _groupDepth++;
+    try {
+      final start = _pos;
+      while (true) {
+        final before = _pos;
+        final (n, wire) = tag();
+        if (wire == WireType.endGroup) {
+          if (n != field) {
+            throw ProtoDecodeException(
+              'Group $field is closed by the end tag of group $n.',
+            );
+          }
+          return Uint8List.sublistView(_b, start, before);
         }
-        return Uint8List.sublistView(_b, start, before);
+        skip(n, wire);
       }
-      skip(n, wire);
+    } finally {
+      _groupDepth--;
     }
   }
 

@@ -467,6 +467,13 @@ class FolderMeta {
   );
 }
 
+final _httpToken = RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$");
+
+/// Whether [method] can be an HTTP method on the wire: a token as HTTP
+/// defines it (letters, digits and a few signs; no space, quote, bracket,
+/// `;` or control character). An imported file can hold anything.
+bool isHttpMethodToken(String method) => _httpToken.hasMatch(method);
+
 // QUERY is the IETF "safe method with body" (draft-ietf-httpbis-safe-method-w-body):
 // GET-like semantics, but the query lives in the request body.
 const httpMethods = [
@@ -880,6 +887,42 @@ class NetworkSettings {
         );
 }
 
+/// How the built-in mock server listens (see `services/mock`).
+class MockSettings {
+  MockSettings({
+    this.port = 4010,
+    this.lan = false,
+    this.cors = true,
+    this.delayMs = 0,
+  });
+
+  /// 0 lets the system choose a free port.
+  int port;
+
+  /// Reachable from other devices on the network, not only this one.
+  bool lan;
+
+  /// Answer browsers' cross-origin checks.
+  bool cors;
+
+  /// Wait this long before every answer.
+  int delayMs;
+
+  Map<String, dynamic> toJson() => {
+    'port': port,
+    'lan': lan,
+    'cors': cors,
+    'delayMs': delayMs,
+  };
+
+  factory MockSettings.fromJson(Map<String, dynamic>? j) => MockSettings(
+    port: ((j?['port'] as num?)?.toInt() ?? 4010).clamp(0, 65535),
+    lan: j?['lan'] as bool? ?? false,
+    cors: j?['cors'] as bool? ?? true,
+    delayMs: ((j?['delayMs'] as num?)?.toInt() ?? 0).clamp(0, 60000),
+  );
+}
+
 class AppSettings {
   AppSettings({
     this.verifySsl = true,
@@ -897,8 +940,13 @@ class AppSettings {
     this.scriptsEnabled = true,
     this.scriptTimeoutMs = 10000,
     NetworkSettings? network,
+    MockSettings? mock,
   }) : chaosRules = chaosRules ?? defaultChaosRules(),
-       network = network ?? NetworkSettings();
+       network = network ?? NetworkSettings(),
+       mock = mock ?? MockSettings();
+
+  /// Port and options of the mock server, as last used.
+  MockSettings mock;
 
   /// Defaults for requests whose own settings don't say otherwise.
   bool followRedirects;
@@ -954,6 +1002,7 @@ class AppSettings {
     'scriptsEnabled': scriptsEnabled,
     'scriptTimeoutMs': scriptTimeoutMs,
     'network': network.toJson(),
+    'mock': mock.toJson(),
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
@@ -979,6 +1028,11 @@ class AppSettings {
     scriptsEnabled: j['scriptsEnabled'] as bool? ?? true,
     scriptTimeoutMs: (j['scriptTimeoutMs'] as num?)?.toInt() ?? 10000,
     network: NetworkSettings.fromJson(j['network'] as Map<String, dynamic>?),
+    mock: MockSettings.fromJson(
+      j['mock'] is Map<String, dynamic>
+          ? j['mock'] as Map<String, dynamic>
+          : null,
+    ),
   );
 
   static Map<String, String> _migrateChaosRules(Map<String, dynamic>? raw) {

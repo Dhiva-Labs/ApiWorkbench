@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:api_workbench/models/models.dart';
@@ -29,6 +30,26 @@ void main() {
       expect(e('ssl://b').secure, isTrue);
       expect(e('ws://b').websocket, isTrue);
       expect(e('tcp://b').secure, isFalse);
+    });
+
+    test('IPv6 hosts keep their brackets in URLs', () {
+      final ws = MqttEndpoint.parse('ws://[::1]:9001/mqtt?x=1');
+      expect(ws.host, '::1');
+      expect(ws.port, 9001);
+      expect(ws.websocketUrl, 'ws://[::1]/mqtt?x=1');
+      // What the client library does with it: parse, then set the port.
+      final uri = Uri.parse(ws.websocketUrl).replace(port: ws.port);
+      expect(uri.host, '::1');
+      expect(uri.toString(), 'ws://[::1]:9001/mqtt?x=1');
+      expect(ws.display, 'ws://[::1]:9001/mqtt?x=1');
+      final tcp = MqttEndpoint.parse('[2001:db8::7]:1884');
+      expect(tcp.host, '2001:db8::7');
+      expect(tcp.display, 'tcp://[2001:db8::7]:1884');
+      // Names and IPv4 addresses are left as they are.
+      expect(
+        MqttEndpoint.parse('wss://10.0.0.1/m').websocketUrl,
+        'wss://10.0.0.1/m',
+      );
     });
 
     test('rejects what it cannot use', () {
@@ -403,6 +424,37 @@ void main() {
       await c.connect(config(url: 'mqtt://127.0.0.1:$port'));
       await waitFor(() => c.state == LinkState.idle);
       expect(c.log.entries.any((e) => e.isError), isTrue);
+      c.close();
+    });
+
+    test('a failed connect leaves no keep-alive timer running', () async {
+      final port = broker.tcpPort;
+      await broker.close();
+      // The keep-alive timers of this connection, picked out by their
+      // unusual period.
+      const keepAlive = Duration(seconds: 47);
+      final timers = <Timer>[];
+      final c = MqttConnection();
+      await runZoned(
+        () => c.connect(
+          MqttConfig(
+            endpoint: MqttEndpoint.parse('mqtt://127.0.0.1:$port'),
+            clientId: 'test-client',
+            keepAlive: keepAlive.inSeconds,
+          ),
+        ),
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, f) {
+            final timer = parent.createTimer(zone, duration, f);
+            if (duration == keepAlive) timers.add(timer);
+            return timer;
+          },
+        ),
+      );
+      expect(c.state, LinkState.idle);
+      expect(c.log.entries.last.text, startsWith('Could not connect'));
+      expect(timers, isNotEmpty, reason: 'the library armed its timer');
+      expect(timers.where((t) => t.isActive), isEmpty);
       c.close();
     });
 

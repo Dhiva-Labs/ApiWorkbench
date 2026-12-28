@@ -1759,6 +1759,58 @@ class _Sweep {
       if (cfg.touch) await leaveDrawer();
     });
 
+    await flow('mock server', () async {
+      // The mock serves saved examples: give the first collection one for
+      // this flow, so the running state is swept too.
+      final mocked = state.collections.first.requests.firstWhere(
+        (r) => r.kind == RequestKind.http,
+      );
+      final example = ResponseExample(
+        name: 'A fairly long example name to wrap',
+        headers: [KV(key: 'Content-Type', value: 'application/json')],
+        body: '{"ok":true}',
+      );
+      mocked.examples.add(example);
+      state.notifyRefresh();
+      await settle();
+      if (cfg.touch) await showSection(SidebarSection.collections);
+      await tap(find.byTooltip('Collection actions').first);
+      await show(
+        'mock server',
+        () => tap(find.text('Mock server…').last),
+        keyboard: true,
+      );
+      // A free port, so the sweep never collides with a real server.
+      await enter(find.widgetWithText(TextField, 'Port'), '0');
+      final start = tester.widget<FilledButton>(
+        find.ancestor(
+          of: find.text('Start'),
+          matching: find.bySubtype<FilledButton>(),
+        ),
+      );
+      if (start.onPressed != null) {
+        await show('mock server · running', () async {
+          await tap(find.text('Start'), settleAfter: false);
+          await pumpUntil(() => has(find.text('Stop')), seconds: 10);
+          await settle();
+        });
+        if (has(find.text('Requests'))) {
+          await show(
+            'mock server · requests',
+            () => tap(find.text('Requests')),
+          );
+        }
+        await tap(find.text('Stop'), settleAfter: false);
+        await pumpUntil(() => has(find.text('Start')), seconds: 10);
+        await settle();
+      }
+      await popTop();
+      mocked.examples.remove(example);
+      state.notifyRefresh();
+      await settle();
+      if (cfg.touch) await leaveDrawer();
+    });
+
     await flow('kitchen-sink load test', () async {
       state.openRequest(kitchen, collectionId: long.id);
       await settle();
@@ -1774,10 +1826,7 @@ class _Sweep {
       state.openRequest(kitchen, collectionId: long.id);
       await settle();
       await tap(find.byTooltip('More'));
-      await show(
-        'code snippet dialog',
-        () => tap(find.text('Code snippet…')),
-      );
+      await show('code snippet dialog', () => tap(find.text('Code snippet…')));
       await popTop();
 
       if (cfg.desktop) {
@@ -1831,10 +1880,7 @@ class _Sweep {
           keyboard: true,
         );
         if (cfg.touch) {
-          await show(
-            '${kind.label} messages',
-            () => mobileSection('Response'),
-          );
+          await show('${kind.label} messages', () => mobileSection('Response'));
           await mobileSection('Request');
         }
       }

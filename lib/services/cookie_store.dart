@@ -288,6 +288,9 @@ class PersistentCookieJar implements CookieJar {
           .then((_) => store.writeJson(fileName, payload))
           .catchError((Object _) {
             // A failed write (disk full, ...) must not block later ones.
+            // What it held is still unsaved: the next change or flush
+            // writes the jar again.
+            _dirty = true;
           });
     }
     return _writes;

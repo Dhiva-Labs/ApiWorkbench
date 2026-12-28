@@ -1,0 +1,1 @@
+New: a mock server that answers with a collection's saved examples. Plus many fixes: safer saved data, Cancel that stops everything, and lower memory use.

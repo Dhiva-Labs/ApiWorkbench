@@ -1,234 +1,115 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
-import 'assertions.dart';
-import 'captures.dart';
-import 'contract_check.dart';
 import 'http_service.dart';
+import 'load_engine.dart';
 import 'load_log.dart';
-import 'private_dir.dart';
 import 'redact.dart';
 
+export 'load_engine.dart';
 export 'load_log.dart';
 
-/// Load tests skip "Matches the OpenAPI spec", with this reason.
-const _noContract = CheckContext(
-  spec: ContractSpec.missing(
-    'Contract checks are not run in load tests; run the collection to '
-    'check responses against the spec.',
-  ),
-);
-
-/// Fixed-size latency histogram: memory stays constant however many requests
-/// are recorded (1 ms resolution < 1 s, 10 ms < 10 s, 100 ms < 130 s).
-class LatencyHistogram {
-  static const _size = 3101;
-  final Int32List _buckets = Int32List(_size);
-  int count = 0;
-  int sumMs = 0;
-  int minMs = 0;
-  int maxMs = 0;
-
-  static int _index(int ms) {
-    if (ms < 1000) return ms < 0 ? 0 : ms;
-    if (ms < 10000) return 1000 + (ms - 1000) ~/ 10;
-    if (ms < 130000) return 1900 + (ms - 10000) ~/ 100;
-    return _size - 1;
-  }
-
-  static int _valueOf(int index) {
-    if (index < 1000) return index;
-    if (index < 1900) return 1000 + (index - 1000) * 10;
-    return 10000 + (index - 1900) * 100;
-  }
-
-  void record(int ms) {
-    _buckets[_index(ms)]++;
-    if (count == 0 || ms < minMs) minMs = ms;
-    if (ms > maxMs) maxMs = ms;
-    count++;
-    sumMs += ms;
-  }
-
-  double get meanMs => count == 0 ? 0 : sumMs / count;
-
-  /// Approximate [p]th percentile (0–100) in ms.
-  int percentile(double p) {
-    if (count == 0) return 0;
-    final target = max(1, (count * p / 100).ceil());
-    var seen = 0;
-    for (var i = 0; i < _size; i++) {
-      seen += _buckets[i];
-      if (seen >= target) return min(_valueOf(i), maxMs);
-    }
-    return maxMs;
-  }
-}
-
-/// One request in a load test plus the values to capture from its response.
-class LoadStep {
-  LoadStep(
-    this.request, {
-    this.enabled = true,
-    Map<String, String>? extract,
-    this.auth,
-  }) : extract = extract ?? {};
-
-  final RequestModel request;
-  bool enabled;
-
-  /// The auth to use when the request inherits it (resolved from its
-  /// folder or collection); null = the request's own.
-  final AuthConfig? auth;
-
-  /// Variable name → source: `body.<path>` (or a bare JSON path such as
-  /// `data.items[0].id`), `header.<name>` or `status`. Captured values are
-  /// available to later steps as `{{name}}`.
-  Map<String, String> extract;
-}
-
-class LoadTestConfig {
-  LoadTestConfig({
-    this.virtualUsers = 5,
-    this.iterations = 10,
-    this.durationSec = 0,
-    this.rampUpSec = 0,
-    this.thinkTimeMs = 0,
-    this.parallel = false,
-    this.stopOnFailure = true,
-    this.untilStopped = false,
-    this.recordLog = true,
-    this.bodies = BodyCapture.failures,
-  });
-
-  static const maxVirtualUsers = 1000;
-
-  /// Concurrent simulated users.
-  int virtualUsers;
-
-  /// Rounds per user; ignored when [durationSec] > 0.
-  int iterations;
-  int durationSec;
-
-  /// Users start staggered across this many seconds.
-  int rampUpSec;
-
-  /// Pause after each step (sequential) or iteration (parallel).
-  int thinkTimeMs;
-
-  /// Fire every step of an iteration at once instead of one by one.
-  bool parallel;
-
-  /// Sequential mode: abandon the iteration at the first failing step.
-  bool stopOnFailure;
-
-  /// Keep repeating iterations until Stop is pressed (ignores [iterations]
-  /// and [durationSec]).
-  bool untilStopped;
-
-  /// Write every call to a log that can be saved as a report.
-  bool recordLog;
-
-  /// Which response bodies the log keeps (only when [recordLog]).
-  BodyCapture bodies;
-}
-
-class StepStats {
-  StepStats(this.request, {String? url}) : url = url ?? request.url;
-  final RequestModel request;
-
-  /// The request URL as reports show it, with credentials masked.
-  final String url;
-  final hist = LatencyHistogram();
-  int passed = 0;
-  int failed = 0;
-  final statusCounts = <int, int>{};
-  final errors = <String, int>{};
-
-  int get count => hist.count;
-
-  void _record(int status, int ms, bool pass, String? error) {
-    hist.record(ms);
-    pass ? passed++ : failed++;
-    statusCounts[status] = (statusCounts[status] ?? 0) + 1;
-    // Keep a handful of distinct messages so memory stays bounded.
-    if (error != null && (errors.containsKey(error) || errors.length < 5)) {
-      errors[error] = (errors[error] ?? 0) + 1;
-    }
-  }
-}
-
-/// Runs a collection as N concurrent virtual users. Results are aggregated
-/// into histograms and counters only, so memory is flat for any run length;
-/// listeners are notified at most ~4 times a second.
+/// The app's load test. The work is done by a [LoadEngine]; by default it
+/// runs on a background thread, so the screen stays smooth and the times
+/// it measures are not held up by drawing. This class shows that engine's
+/// progress to the screen and the reports.
+///
+/// Requests take the same path as a normal send ([HttpService]) on either
+/// thread, with the same settings: proxy, certificates, HTTP version,
+/// auth and variables behave alike.
 class LoadTestService extends ChangeNotifier {
-  LoadTestService(this._settings, {this.logDir});
+  LoadTestService(this._settings, {this.logDir, bool? background})
+    : _background = background ?? backgroundByDefault {
+    _engine = LoadEngine(_settings, logDir: logDir, onChange: _changed);
+  }
 
-  static const _logDirPrefix = 'apiworkbench-load-';
+  /// Whether new services run their engine on a background thread. Tests
+  /// that drive a fake clock switch it off.
+  static bool backgroundByDefault = true;
 
   final AppSettings _settings;
-
-  /// Where call logs are written. By default each run gets its own private
-  /// folder in the system temp directory, removed with the log.
   final Directory? logDir;
-  HttpService? _http;
-  final String _runId = newId();
+  final bool _background;
+  late final LoadEngine _engine;
   bool _disposed = false;
 
-  bool running = false;
-  bool stopping = false;
-  String? error;
+  final List<Isolate> _isolates = [];
+  final List<SendPort> _commands = [];
+  ReceivePort? _port;
 
-  LatencyHistogram _total = LatencyHistogram();
-  LatencyHistogram get total => _total;
-  List<StepStats> steps = [];
-  int iterationsDone = 0;
-  int activeUsers = 0;
-  int plannedRequests = 0;
-  int durationMs = 0;
-  bool untilStopped = false;
-
-  /// The last run's call log (null when logging was off). Kept until the
-  /// next run or [dispose] so it can be exported after the run.
-  LoadLog? log;
-  String? logError;
-
-  /// Masks credentials in what the last run recorded: its secret variable
-  /// values, and (per step) the names its auth helpers use.
-  Redactor redactor = Redactor.standard;
-  List<Redactor> _stepRedactors = const [];
-  DateTime? startedAt;
-  LoadTestConfig? lastConfig;
-  int _seq = 0;
-
-  /// Completed requests / failures per second (oldest first), last 120 s.
-  final List<int> perSecond = [];
-  final List<int> errorsPerSecond = [];
-  static const timelineSeconds = 120;
-
-  final _clock = Stopwatch();
-  Timer? _ticker;
-  final Set<String> _activeTabs = {};
-
-  int get elapsedMs => _clock.elapsedMilliseconds;
-  int get passed => steps.fold(0, (s, x) => s + x.passed);
-  int get failed => steps.fold(0, (s, x) => s + x.failed);
-  double get requestsPerSecond =>
-      elapsedMs <= 0 ? 0 : total.count * 1000 / elapsedMs;
-  double get errorRate => total.count == 0 ? 0 : failed / total.count;
-
-  /// 0–1 completion, or null when unknown.
-  double? get progress {
-    if (!running) return total.count == 0 ? 0 : 1;
-    if (untilStopped) return null;
-    if (plannedRequests > 0) return min(1, total.count / plannedRequests);
-    if (durationMs > 0) return min(1, elapsedMs / durationMs);
-    return null;
+  /// How many background threads share a run of [users] users: one for
+  /// every 50 users, at most four, and never more than half the
+  /// processors, so the app and the rest of the machine keep theirs.
+  static int threadsFor(int users) {
+    final byUsers = (users / 50).ceil();
+    final byMachine = (Platform.numberOfProcessors ~/ 2).clamp(1, 4);
+    return byUsers.clamp(1, byMachine);
   }
+
+  /// Threads the last background run used.
+  int get threads => _threads;
+  int _threads = 0;
+
+  /// Background threads of the last run that have not ended yet; 0 once
+  /// a run is over.
+  int get threadsLeft => _threadsLeft;
+  int _threadsLeft = 0;
+  Completer<void>? _finished;
+  bool _stopAsked = false;
+
+  /// HTTP/3 on Android, iOS and macOS goes through the platform's own
+  /// network stack, which a plugin provides and a background thread
+  /// cannot reach. Those runs stay on the main thread, as before.
+  bool get _mustStayOnMainThread =>
+      _settings.httpVersion == HttpVersionPref.v3 &&
+      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS);
+
+  /// True when the last run was started on a background thread.
+  bool get ranInBackground => _ranInBackground;
+  bool _ranInBackground = false;
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  // ---- what the screen and the reports read ----
+
+  bool get running => _engine.running;
+  bool get stopping => _engine.stopping || (_stopAsked && _engine.running);
+  String? get error => _engine.error;
+  String? get logError => _engine.logError;
+  LatencyHistogram get total => _engine.total;
+  List<StepStats> get steps => _engine.steps;
+  int get iterationsDone => _engine.iterationsDone;
+  int get activeUsers => _engine.activeUsers;
+  int get plannedRequests => _engine.plannedRequests;
+  int get durationMs => _engine.durationMs;
+  bool get untilStopped => _engine.untilStopped;
+  LoadLog? get log => _engine.log;
+  Redactor get redactor => _engine.redactor;
+  DateTime? get startedAt => _engine.startedAt;
+  LoadTestConfig? get lastConfig => _engine.lastConfig;
+  List<int> get perSecond => _engine.perSecond;
+  List<int> get errorsPerSecond => _engine.errorsPerSecond;
+  int get timelineStart => _engine.timelineStart;
+  int get elapsedMs => _engine.elapsedMs;
+  int get passed => _engine.passed;
+  int get failed => _engine.failed;
+  double get requestsPerSecond => _engine.requestsPerSecond;
+  double get errorRate => _engine.errorRate;
+  double? get progress => _engine.progress;
+
+  /// See [LoadEngine.clientDelayMs].
+  double get clientDelayMs => _engine.clientDelayMs;
+
+  /// From this delay on, the screen says that this computer was the limit.
+  static const clientLimitMs = 5.0;
+
+  static const timelineSeconds = LoadEngine.timelineSeconds;
 
   Future<void> start({
     required List<LoadStep> plan,
@@ -238,287 +119,267 @@ class LoadTestService extends ChangeNotifier {
     /// Values of secret variables, masked in the log and every report.
     Set<String> secrets = const {},
   }) async {
-    if (running || _disposed) return;
+    if (running || _disposed || _finished != null) return;
+    if (!_background || _mustStayOnMainThread) {
+      _ranInBackground = false;
+      return _engine.start(
+        plan: plan,
+        config: config,
+        vars: vars,
+        secrets: secrets,
+      );
+    }
     final active = plan.where((s) => s.enabled).toList();
-    error = active.isEmpty ? 'Enable at least one request.' : null;
     if (active.isEmpty) {
-      notifyListeners();
-      return;
+      // The engine words the error.
+      return _engine.start(
+        plan: plan,
+        config: config,
+        vars: vars,
+        secrets: secrets,
+      );
     }
 
-    // A dedicated client so a load run never disturbs open tabs (their
-    // cancel tokens or connection pool).
-    _http = HttpService()..configure(_settings);
-    await log?.delete();
-    log = null;
-    logError = null;
-    redactor = Redactor(secrets: secrets);
-    _stepRedactors = [
-      for (final s in active)
-        redactor.withAuth(s.request.auth, vars).withAuth(s.auth, vars),
-    ];
-    if (config.recordLog) {
-      try {
-        final dir = logDir;
-        if (dir == null) {
-          // Logs hold URLs and response bodies: keep them in a folder
-          // nobody else can open, and clear out what earlier runs left.
-          // The sweep only removes folders untouched for a day, so it runs
-          // in the background instead of holding up this run's start.
-          unawaited(
-            removeStalePrivateDirs(
-              _logDirPrefix,
-              legacyNames: const ['apiworkbench-load'],
-            ),
-          );
-        }
-        log = await LoadLog.create(
-          dir ?? await createPrivateDir(_logDirPrefix),
-          config.bodies,
-          removeDir: dir == null,
-        );
-      } catch (e) {
-        logError = 'Request log is off: could not create it ($e).';
-      }
-    }
+    _ranInBackground = true;
+    _stopAsked = false;
+    final finished = _finished = Completer<void>();
+    // The last run's log belongs to this side: remove it before the next.
+    await _engine.log?.delete();
     if (_disposed) {
-      await log?.delete();
+      _finished = null;
       return;
     }
-    running = true;
-    startedAt = DateTime.now();
-    lastConfig = config;
-    _seq = 0;
-    stopping = false;
-    steps = [
-      for (var i = 0; i < active.length; i++)
-        StepStats(
-          active[i].request,
-          url: _stepRedactors[i].url(active[i].request.url),
-        ),
-    ];
-    _total = LatencyHistogram();
-    iterationsDone = 0;
-    perSecond.clear();
-    errorsPerSecond.clear();
-    _timelineStart = 0;
-    final users = config.virtualUsers.clamp(1, LoadTestConfig.maxVirtualUsers);
-    untilStopped = config.untilStopped;
-    durationMs = untilStopped ? 0 : max(0, config.durationSec) * 1000;
-    plannedRequests = untilStopped || durationMs > 0
-        ? 0
-        : users * max<int>(1, config.iterations) * active.length;
-    _clock
-      ..reset()
-      ..start();
-    _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) {
-      if (!_disposed) notifyListeners();
-    });
+    _engine.mirror(active, config, vars, secrets);
     notifyListeners();
 
-    try {
-      await Future.wait([
-        for (var u = 1; u <= users; u++) _user(u, users, active, config, vars),
-      ]);
-    } finally {
-      _clock.stop();
-      _ticker?.cancel();
-      _http?.dispose();
-      _http = null;
-      // Not awaited: readers of the log wait for the close themselves.
-      unawaited(log?.close().catchError((_) {}));
-      running = false;
-      if (!_disposed) notifyListeners();
+    final users = config.virtualUsers.clamp(1, LoadTestConfig.maxVirtualUsers);
+    final threads = _threads = _threadsLeft = threadsFor(users);
+    final latest = List<LoadSnapshot?>.filled(threads, null);
+    final fresh = <LoadLogEntry>[];
+    final port = _port = ReceivePort();
+    void end([String? failure]) {
+      if (failure != null) {
+        for (final c in _commands) {
+          c.send('stop');
+        }
+        _engine
+          ..error = failure
+          ..running = false;
+      }
+      port.close();
+      _port = null;
+      _commands.clear();
+      _isolates.clear();
+      _finished = null;
+      if (!finished.isCompleted) finished.complete();
+      _changed();
     }
-  }
 
-  bool _keepGoing(int iteration, LoadTestConfig c) {
-    if (!running || stopping || _disposed) return false;
-    if (untilStopped) return true;
-    if (durationMs > 0) return elapsedMs < durationMs;
-    return iteration < max(1, c.iterations);
-  }
-
-  Future<void> _user(
-    int vu,
-    int users,
-    List<LoadStep> plan,
-    LoadTestConfig c,
-    Map<String, String> envVars,
-  ) async {
-    if (c.rampUpSec > 0 && users > 1) {
-      await _sleep(c.rampUpSec * 1000 * (vu - 1) ~/ users);
+    var exited = 0;
+    Timer? lastWords;
+    void show() {
+      final got = latest.nonNulls.toList();
+      if (got.isEmpty) return;
+      final all = LoadSnapshot.merge(got);
+      // Calls from different threads, by the time they finished.
+      fresh.sort((a, b) => a.offsetMs.compareTo(b.offsetMs));
+      all.newEntries = fresh.toList();
+      fresh.clear();
+      // Not over until every thread has sent its last report.
+      final done = got.length == threads && all.done;
+      all
+        ..done = done
+        // Still "running" until the threads themselves are gone, so that
+        // a finished run has left none behind.
+        ..running = !(done && exited >= threads);
+      _engine.apply(all, capture: config.bodies);
+      if (done && exited >= threads) {
+        end();
+      } else {
+        if (done && lastWords == null) {
+          // The threads end right after their last report. One that does
+          // not is ended from here.
+          lastWords = Timer(const Duration(seconds: 2), () {
+            for (final i in _isolates.toList()) {
+              i.kill(priority: Isolate.immediate);
+            }
+          });
+        }
+        _changed();
+      }
     }
-    activeUsers++;
-    try {
-      for (var it = 0; _keepGoing(it, c); it++) {
-        final vars = {...envVars, 'vu': '$vu', 'iteration': '${it + 1}'};
-        if (c.parallel) {
-          await Future.wait([
-            for (var i = 0; i < plan.length; i++)
-              _execute(i, plan[i], vars, 'load-$_runId-$vu-$i', vu, it + 1),
-          ]);
-          await _sleep(c.thinkTimeMs);
-        } else {
-          for (var i = 0; i < plan.length; i++) {
-            if (stopping) break;
-            final ok = await _execute(
-              i,
-              plan[i],
-              vars,
-              'load-$_runId-$vu',
-              vu,
-              it + 1,
-            );
-            if (!ok && c.stopOnFailure) break;
-            await _sleep(c.thinkTimeMs);
+
+    port.listen((message) {
+      if (message is SendPort) {
+        _commands.add(message);
+        if (_stopAsked) message.send('stop');
+      } else if (message is (int, LoadSnapshot)) {
+        final (index, snapshot) = message;
+        fresh.addAll(snapshot.newEntries);
+        final excess = fresh.length - LoadLog.recentLimit;
+        if (excess > 0) fresh.removeRange(0, excess);
+        snapshot.newEntries = const [];
+        latest[index] = snapshot;
+        show();
+      } else if (message is List) {
+        // An uncaught error in a background thread: [error, stack].
+        if (!finished.isCompleted) {
+          end('The load test stopped: ${message.first}');
+        }
+      } else if (message == null) {
+        // A thread ended. When all have, the run is over: normally with
+        // every last report in, otherwise it cannot finish by itself.
+        _threadsLeft = threads - ++exited;
+        if (exited >= threads && !finished.isCompleted) {
+          lastWords?.cancel();
+          if (latest.every((s) => s != null && s.done)) {
+            show();
+          } else {
+            end('The load test stopped unexpectedly.');
           }
         }
-        iterationsDone++;
       }
-    } finally {
-      activeUsers--;
+    });
+    try {
+      var first = 1;
+      for (var i = 0; i < threads; i++) {
+        final count = users ~/ threads + (i < users % threads ? 1 : 0);
+        _isolates.add(
+          await Isolate.spawn(
+            _runInBackground,
+            _Job(
+              port.sendPort,
+              i,
+              _settings,
+              active,
+              config,
+              vars,
+              secrets,
+              logDir?.path,
+              first,
+              count,
+              threads,
+            ),
+            onError: port.sendPort,
+            onExit: port.sendPort,
+            debugName: 'load test ${i + 1}',
+          ),
+        );
+        first += count;
+      }
+    } catch (e) {
+      end('The load test could not start: $e');
     }
+    return finished.future;
   }
-
-  Future<void> _sleep(int ms) async {
-    if (ms <= 0) return;
-    final end = elapsedMs + ms;
-    while (!stopping && elapsedMs < end) {
-      await Future<void>.delayed(
-        Duration(milliseconds: min(200, end - elapsedMs)),
-      );
-    }
-  }
-
-  Future<bool> _execute(
-    int index,
-    LoadStep step,
-    Map<String, String> vars,
-    String tabId,
-    int vu,
-    int iteration,
-  ) async {
-    final http = _http;
-    if (http == null) return false;
-    final sentAt = DateTime.now();
-    _activeTabs.add(tabId);
-    // Not recorded to the console: a load test would flood it.
-    final res = await http.send(
-      step.request,
-      vars,
-      tabId: tabId,
-      auth: step.auth,
-      record: false,
-      source: 'load',
-    );
-    _activeTabs.remove(tabId);
-    if (_disposed) return false;
-    // A stop cancels in-flight requests; don't count those as failures.
-    if (stopping && res.error != null) return false;
-
-    // Contract checks are skipped here: a load test measures the server,
-    // and checking every response against a spec would slow the test.
-    final assertions = evaluateAssertions(
-      step.request,
-      res,
-      context: _noContract,
-    );
-    final pass =
-        res.error == null &&
-        (AssertionResult.ranChecks(assertions).isNotEmpty
-            ? assertions.every((a) => a.pass)
-            : res.statusCode < 400);
-    final mask = _stepRedactors[index];
-    String? err = res.error;
-    if (err == null && !pass) {
-      final firstFail = assertions.where((a) => !a.pass).firstOrNull;
-      err = firstFail != null
-          ? 'Test failed: ${firstFail.assertion.kind.label} — ${firstFail.message}'
-          : 'HTTP ${res.statusCode}';
-    }
-    // Mask before cutting, so a credential is never split into a piece the
-    // mask no longer recognises.
-    if (err != null) err = mask.text(err);
-    if (err != null && err.length > 160) err = '${err.substring(0, 160)}…';
-
-    steps[index]._record(res.statusCode, res.durationMs, pass, err);
-    _total.record(res.durationMs);
-    _bump(pass);
-    final l = log;
-    if (l != null) {
-      final b = l.wantsBody(pass) && res.bodyBytes.isNotEmpty
-          ? l.takeBody(res.bodyBytes)
-          : (body: null, truncated: false);
-      l.add(
-        LoadLogEntry(
-          seq: ++_seq,
-          offsetMs: elapsedMs,
-          startedAt: sentAt,
-          vu: vu,
-          iteration: iteration,
-          step: index + 1,
-          name: step.request.name,
-          method: step.request.method,
-          url: mask.url(res.finalUrl ?? step.request.url),
-          status: res.statusCode,
-          durationMs: res.durationMs,
-          sizeBytes: res.sizeBytes,
-          pass: pass,
-          error: err,
-          contentType: res.contentType,
-          body: b.body == null ? null : mask.text(b.body!),
-          bodyTruncated: b.truncated,
-        ),
-      );
-    }
-    if (pass && step.extract.isNotEmpty) _extract(step, res, vars);
-    return pass;
-  }
-
-  void _extract(LoadStep step, ResponseData res, Map<String, String> vars) {
-    vars.addAll(captureValues(step.extract, res));
-  }
-
-  void _bump(bool pass) {
-    final second = elapsedMs ~/ 1000;
-    var offset = second - _timelineStart;
-    while (perSecond.length <= offset) {
-      perSecond.add(0);
-      errorsPerSecond.add(0);
-    }
-    perSecond[offset]++;
-    if (!pass) errorsPerSecond[offset]++;
-    final excess = perSecond.length - timelineSeconds;
-    if (excess > 0) {
-      perSecond.removeRange(0, excess);
-      errorsPerSecond.removeRange(0, excess);
-      _timelineStart += excess;
-      offset -= excess;
-    }
-  }
-
-  /// Run-relative second that `perSecond[0]` represents.
-  int get timelineStart => _timelineStart;
-  int _timelineStart = 0;
 
   /// Lets in-flight requests be cancelled and stops new ones from starting.
   void stop() {
-    if (!running || stopping) return;
-    stopping = true;
-    for (final id in _activeTabs.toList()) {
-      _http?.cancel(id);
+    if (!_ranInBackground || _finished == null) {
+      _engine.stop();
+      return;
+    }
+    if (_stopAsked) return;
+    _stopAsked = true;
+    for (final c in _commands) {
+      c.send('stop');
     }
     notifyListeners();
   }
 
   @override
   void dispose() {
-    stop();
     _disposed = true;
-    _ticker?.cancel();
-    // The run's own finally closes the sink; deleting here drops the file.
-    log?.delete();
+    if (_finished != null) {
+      // The thread closes its log before it ends; the file is removed
+      // once it has.
+      final done = _finished!.future;
+      for (final c in _commands) {
+        c.send('stop');
+      }
+      _stopAsked = true;
+      final log = _engine.log;
+      unawaited(
+        done
+            .timeout(const Duration(seconds: 5))
+            .catchError((_) {})
+            .whenComplete(() {
+              for (final i in _isolates.toList()) {
+                i.kill(priority: Isolate.immediate);
+              }
+              _port?.close();
+              (_engine.log ?? log)?.delete();
+            }),
+      );
+      _engine.dispose(deleteLog: false);
+    } else {
+      _engine.dispose();
+    }
     super.dispose();
   }
+}
+
+class _Job {
+  _Job(
+    this.reply,
+    this.index,
+    this.settings,
+    this.plan,
+    this.config,
+    this.vars,
+    this.secrets,
+    this.logDir,
+    this.firstUser,
+    this.userCount,
+    this.threads,
+  );
+  final SendPort reply;
+  final int index;
+  final int firstUser;
+  final int userCount;
+  final int threads;
+  final AppSettings settings;
+  final List<LoadStep> plan;
+  final LoadTestConfig config;
+  final Map<String, String> vars;
+  final Set<String> secrets;
+  final String? logDir;
+}
+
+/// The background thread: runs one engine and reports about four times a
+/// second, then once more when the run and its log are finished.
+Future<void> _runInBackground(_Job job) async {
+  final commands = ReceivePort();
+  late final LoadEngine engine;
+  var started = false;
+  engine = LoadEngine(
+    job.settings,
+    logDir: job.logDir == null ? null : Directory(job.logDir!),
+    onChange: () {
+      // Before the run is set up there is nothing to show yet.
+      if (started && engine.running) {
+        job.reply.send((job.index, engine.snapshot()));
+      }
+    },
+  );
+  commands.listen((m) {
+    if (m == 'stop') engine.stop();
+  });
+  job.reply.send(commands.sendPort);
+  started = true;
+  await engine.start(
+    plan: job.plan,
+    config: job.config,
+    vars: job.vars,
+    secrets: job.secrets,
+    firstUser: job.firstUser,
+    userCount: job.userCount,
+    seqStride: job.threads,
+    seqOffset: job.index,
+  );
+  // Every line must be in the file before the other side reads it.
+  await engine.log?.close();
+  job.reply.send((job.index, engine.snapshot(done: true)));
+  commands.close();
+  engine.dispose(deleteLog: false);
 }

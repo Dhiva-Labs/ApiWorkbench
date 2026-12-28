@@ -12,43 +12,56 @@
 name: apiworkbench
 title: ApiWorkbench
 base: core22
-version: '1.6.2'
-summary: API client for building, testing and load testing HTTP requests
+version: '1.7.0'
+summary: Build and test REST, GraphQL, gRPC, WebSocket, SSE and MQTT APIs
 description: |
-  ApiWorkbench is a fast, keyboard-friendly API client in the spirit of
-  Postman.
+  Build, send and test API requests on your computer: REST, GraphQL, gRPC,
+  WebSocket, Socket.IO, Server-Sent Events (SSE) and MQTT in one app.
 
-  - Request tabs and a full request builder: every HTTP method including
-    QUERY, path variables, params, headers, bulk edit, JSON / XML / form /
-    multipart / file / GraphQL bodies
-  - Auth: Bearer, Basic, API key, OAuth 2.0 (browser sign-in, refresh),
-    OAuth 1.0, Digest, NTLM, AWS Signature v4, Hawk, Akamai EdgeGrid and
-    JWT, inherited from folders and collections
-  - Pre-request and test scripts with Postman's pm API (chai, lodash,
-    moment, hashing and HMAC helpers, pm.sendRequest, visualizer)
-  - Environments, Globals, collection variables, initial and current
-    values, secret variables
-  - Cookie jar and manager, a Console of every request on the wire, proxy
-    and client certificate (mTLS) settings, per-request settings
-  - WebSocket, Socket.IO, MQTT, Server-Sent Events and gRPC (reflection
-    or .proto files) requests
-  - GraphQL schema explorer with field suggestions
-  - Response preview (HTML, images, SVG, PDF), find in body, save to file,
-    saved examples
-  - Postman import and export, OpenAPI / Swagger import and export, HAR
-    import, workspace import and export
-  - Code snippets in 19 languages and cURL import
-  - Collection runner with CSV and JSON data files, and the apiworkbench.cli
-    command-line runner with JUnit and HTML reports
+  ApiWorkbench is free and open source (MIT). It needs no account, has no ads
+  or analytics, and sends only the requests you make.
+
+  **Send requests**
+
+  - Every HTTP method including QUERY, over HTTP/1.1 and HTTP/2, with JSON,
+    XML, form, multipart, file and GraphQL bodies
+  - Bearer, Basic, API key, OAuth 2.0, OAuth 1.0, Digest, NTLM, AWS
+    Signature v4, Hawk, Akamai EdgeGrid and JWT auth
+  - GraphQL schema browser, and gRPC through reflection or .proto files
+  - Live message log for WebSocket, Socket.IO, SSE and MQTT
+  - Environments, variables, cookies, a proxy and client certificates
+
+  **Import and export**
+
+  - Import Postman collections, OpenAPI 3 and Swagger 2 specs, HAR files and
+    cURL commands
+  - Export to Postman or OpenAPI, or copy a request as code in 19 languages
+  - Make a searchable docs site, HTML page or Markdown file from a collection
+
+  **Test and automate**
+
+  - Pre-request and test scripts with the pm API used in Postman
+  - Checks without code: status, body, JSON fields, headers, response time
+    and JSON schema
+  - OpenAPI contract checks: see if a response still matches its spec
+  - Test flows for WebSocket, SSE and gRPC
+  - Collection runner with CSV and JSON data files
   - Load testing with up to 1,000 parallel users, live p50/p95/p99 latency
     and HTML, CSV or JSON reports
-  - Collection docs (HTML or Markdown) and local version history
-  - HTTP/1.1, HTTP/2 and HTTP/3, self-signed certificate support
-  - Teal light/dark and Graphite and orange themes, hover help on every
-    field, a phone-friendly layout
-  - Chaos Mode: a sound per status code, confetti and screen shake
+  - Mock server: serve a collection's saved examples from a local address,
+    in the app or with `apiworkbench.cli mock`, to build against an API
+    before it exists
+  - apiworkbench-cli for CI, with JUnit, JSON and HTML reports. In this snap
+    the command is `apiworkbench.cli`
 
-  A Dhiva Labs project.
+  **Snap notes**
+
+  - The snap opens and saves files in your home folder. For USB drives, run
+    `sudo snap connect apiworkbench:removable-media`
+  - To keep passwords and tokens in your desktop keyring, run
+    `sudo snap connect apiworkbench:password-manager-service` and restart
+
+  Made by Dhiva Labs. Not affiliated with Postman.
 
 grade: stable
 confinement: strict
@@ -92,6 +105,8 @@ apps:
       - home
       - removable-media
       - network
+      # `mock` listens on a port.
+      - network-bind
 
 parts:
   apiworkbench:

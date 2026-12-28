@@ -399,6 +399,47 @@ void main() {
       },
     );
 
+    test('HTTPie: a value starting with @ or = stays text', () async {
+      // "field=@path" would send the contents of that file, "Header:@path"
+      // too, and "field==x" would become a query parameter.
+      final r = RequestModel(
+        method: 'POST',
+        url: 'https://x.dev/form',
+        headers: [
+          KV(key: 'X-File', value: '@/etc/hostname'),
+          KV(key: 'X-Eq', value: '=1'),
+          KV(key: 'X-Plain', value: 'a@b=c'),
+        ],
+        bodyType: BodyType.formUrlEncoded,
+        formFields: [
+          KV(key: 'note', value: '@/etc/passwd'),
+          KV(key: 'expr', value: '=1+1'),
+          KV(key: 'mail', value: 'ada@example.com'),
+        ],
+      );
+      final form = await gen('httpie', r);
+      check('leading @', 'httpie', form, [
+        r"'X-File:\@/etc/hostname'",
+        r"'X-Eq:\=1'",
+        "'X-Plain:a@b=c'",
+        r"'note=\@/etc/passwd'",
+        r"'expr=\=1+1'",
+        "'mail=ada@example.com'",
+      ]);
+      expect(form, isNot(contains("'note=@")));
+      expect(form, isNot(contains("'X-File:@")));
+
+      // Multipart: a text part is escaped, a file part is still a file.
+      final multi = await gen(
+        'httpie',
+        multipart()..formFields.add(KV(key: 'at', value: '@home')),
+      );
+      check('multipart', 'httpie', multi, [
+        r"'at=\@home'",
+        "'avatar@/home/me/photo.png'",
+      ]);
+    });
+
     test('repeated field names survive where a map would lose them', () async {
       final r = urlEncoded()..formFields.add(KV(key: 'scope', value: 'b'));
       expect(await gen('python-requests', r), contains('("scope", "b"),'));
@@ -989,6 +1030,106 @@ void main() {
         await gen('ruby-nethttp', custom),
         contains("Net::HTTPGenericRequest.new('PURGE'"),
       );
+    });
+
+    test(
+      'a method that is not a plain word is quoted in shell samples',
+      () async {
+        // Methods as an imported file can carry them. PWN stands for any
+        // command: the samples are upper-cased, so a real name would not run.
+        const hostile = [
+          'GET;PWN',
+          r'GET $(PWN)',
+          'GET`PWN`',
+          "GET';PWN;'",
+          'GET|PWN',
+          'GET&&PWN',
+          'GET\nPWN',
+          'GET PWN',
+        ];
+        for (final method in hostile) {
+          final r = RequestModel(method: method, url: 'https://x.dev/');
+          final quoted = shQuote(method);
+          final samples = {
+            'curl': await gen('curl', r),
+            'httpie': await gen('httpie', r),
+            'wget': await gen('wget', r),
+            'toCurl': toCurl(r),
+          };
+          expect(
+            samples['curl'],
+            startsWith("curl -X $quoted 'https://x.dev/'"),
+          );
+          expect(
+            samples['httpie'],
+            startsWith("http $quoted 'https://x.dev/'"),
+          );
+          expect(samples['wget'], contains('--method $quoted \\\n'));
+          expect(
+            samples['toCurl'],
+            startsWith("curl -X $quoted 'https://x.dev/'"),
+          );
+
+          // And a shell reads each sample as one command whose arguments
+          // hold the method as written.
+          if (Platform.isWindows) continue;
+          final dir = Directory.systemTemp.createTempSync('aw_sh_');
+          addTearDown(() => dir.deleteSync(recursive: true));
+          for (final MapEntry(key: id, value: sample) in samples.entries) {
+            final marker = File('${dir.path}/pwned-$id');
+            final args = File('${dir.path}/args-$id');
+            final script =
+                'PWN() { : > "\$MARKER"; }\n'
+                'show() { printf "%s\\0" "\$@" > "\$ARGS"; }\n'
+                'curl() { show "\$@"; }\n'
+                'http() { show "\$@"; }\n'
+                'wget() { show "\$@"; }\n'
+                '$sample\n';
+            final run = Process.runSync(
+              'sh',
+              ['-c', script],
+              environment: {'MARKER': marker.path, 'ARGS': args.path},
+            );
+            expect(run.exitCode, 0, reason: '$id $method: ${run.stderr}');
+            expect(
+              marker.existsSync(),
+              isFalse,
+              reason: '$id ran a command hidden in the method "$method"',
+            );
+            expect(
+              args.readAsStringSync().split('\u0000'),
+              contains(method),
+              reason: '$id passes the method "$method" as one argument',
+            );
+          }
+        }
+
+        // Ordinary methods stay as they were, hyphenated ones too.
+        final search = RequestModel(method: 'M-SEARCH', url: 'https://x.dev/');
+        expect(await gen('curl', search), startsWith('curl -X M-SEARCH '));
+        expect(await gen('httpie', search), startsWith('http M-SEARCH '));
+        expect(await gen('wget', search), contains('--method M-SEARCH '));
+        expect(toCurl(search), startsWith('curl -X M-SEARCH '));
+      },
+    );
+
+    test('the other languages write the method as a string literal', () async {
+      final r = RequestModel(method: 'GET";PWN("', url: 'https://x.dev/');
+      for (final g in codeGenerators) {
+        if (const {'curl', 'httpie', 'wget'}.contains(g.id)) continue;
+        // axios wants the method in lower case.
+        final out = (await gen(g.id, r)).toLowerCase();
+        // The quote in the method never ends a literal: it is escaped, or
+        // sits in a literal that takes it as it is.
+        expect(
+          out.contains(r'get\";pwn(\"') ||
+              out.contains("'get\";pwn(\"'") ||
+              out.contains('get"";pwn(""') ||
+              out.contains('r#"get";pwn(""#'),
+          isTrue,
+          reason: '${g.id}:\n$out',
+        );
+      }
     });
 
     test(

@@ -8,6 +8,119 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Releases before 1.3.1 are described on the
 [releases page](https://github.com/Dhiva-Labs/ApiWorkbench/releases).
 
+## [1.7.0] - 2026-12-29
+
+The mock server release, with a pass over the whole app for data safety,
+cancelling, memory use and the command-line runner.
+
+### Added
+
+- **Mock server.** Serve a collection's saved response examples from a local
+  address, to build an app before its API exists or while it is down. Open
+  **Mock** in the icon rail, **Mock server…** in a collection's menu, or the
+  app menu on a phone. Each request with an example is a route (`:id`
+  segments match anything, a leading `{{baseUrl}}` is the server). It keeps
+  running while you work in other screens, and an example you edit is served
+  at once.
+- Choosing an answer: the example saved with the same query parameters, else
+  the first 2xx. `x-mock-response-code`, `x-mock-response-name` and
+  `x-mock-delay` headers pick another example, any bare status or a delay.
+- Placeholders in examples are filled in per request: `{{$path.id}}`,
+  `{{$query.page}}`, `{{$header.x-trace}}`, `{{$body}}`, `{{$body.user.name}}`,
+  collection and environment variables, and `{{$guid}}`-style dynamic ones.
+- Cross-origin (CORS) answers for web apps, and an "Other devices" switch to
+  reach the mock from the network; by default only this device can.
+- `apiworkbench-cli mock <file>` serves a workspace export, a Postman
+  collection or an OpenAPI/Swagger file. For OpenAPI every response answers
+  with the spec's example, or a sample made from its schema.
+- The mock server is built to stay small: about 17 MB as `apiworkbench-cli
+  mock`, a few MB on top of the app when started inside it.
+- `apiworkbench-cli run --no-scripts` runs a collection without its scripts.
+- The home screen says when a data file was set aside at start, and shows a
+  banner while saving fails.
+- Load test: Run asks first when a request points at a server that is not
+  this computer or a private network. The results say so when the computer
+  running the test was the limit, because the times shown are then too high.
+- Settings has an About section with the version and one link to rate the
+  app in the store it came from (or to star it on GitHub). Nothing else in
+  the app mentions it.
+
+### Changed
+
+- Closing a tab with unsaved changes (×, Ctrl+W, or Back on Android) asks
+  whether to save first.
+- A request that is not a GET no longer reconnects its event stream by
+  itself. Switch on "Reconnect automatically" for it if you want that.
+  Event streams wait at least one second before reconnecting.
+- A workspace exported without secrets also leaves out secret variables'
+  values, credential headers typed on a request and MQTT and Socket.IO
+  passwords. Tick "Include secrets" for a full backup.
+- `apiworkbench-cli run`: a collection with scripts does not run when the
+  script engine cannot start (exit 2), an unexpected error exits 2 instead of
+  255, and a `setNextRequest` loop that reaches the request limit fails the
+  run.
+- `run`, `docs` and `mock` read an OpenAPI document split across files.
+- History keeps the first 64 KB of a request body. Version history is capped
+  at 20 MiB per collection and removed with its collection. Message logs keep
+  at most 32 MB.
+- Deleting an environment asks first. Variables are saved shortly after you
+  stop typing instead of on every key.
+- On phones, Send shows the response. On macOS, Cmd works for the shortcuts.
+- Load tests run on background threads (up to four) instead of the thread
+  that draws the window, so the window stays smooth and the times are not
+  held up by it. Against a local server answering in 20 ms on Linux x64:
+  1,000 parallel users 8,000 to 20,800 requests a second, 100 users 2,700
+  to 4,350 with the shown time 22 ms instead of 36. HTTP/3 on Android, iOS
+  and macOS still runs on the main thread.
+- "Show full body" indents JSON up to 32 MB (it was 8 MB), using far less
+  memory, and shows values exactly as the server sent them: number formats
+  and escapes are no longer rewritten.
+- On Linux the app gives unused memory back to the system after a tab, the
+  load test or the runner closes: 340 MB instead of 450 MB after closing a
+  50 MB response and a busy WebSocket tab.
+
+### Fixed
+
+- A data file that cannot be read is kept as `<name>.damaged-<time>` instead
+  of loading as empty and being overwritten. Failed saves are no longer
+  silent.
+- A POST event stream (a streaming completion, say) was sent again every few
+  seconds after it ended, until Stop.
+- The standalone `apiworkbench-cli` archives and container image could not
+  start the script engine, so scripts and their tests were skipped and the
+  run still passed. They now ship the script files.
+- Cancel and Stop also stop requests sent by scripts and token fetches, and
+  nothing is sent after cancelling during a pre-request script.
+- Changing the theme or another setting that does not affect connections no
+  longer aborts a request in flight.
+- A load test whose requests fail at once no longer freezes the app.
+- A load test's memory grew with every request while the request log was
+  on, because lines waited in memory to be written. The log is now written
+  in blocks and memory stays flat. Response times shown by a load test were
+  too high (by 15 ms at 100 users).
+- The collection runner survives a request that cannot be built, and Run
+  works right after Stop.
+- Closing a tab no longer makes a different tab active. After Sync from
+  spec, a restored version or a re-import, open tabs show the new request
+  instead of bringing the old one back.
+- Fields keep the focus when the phone keyboard opens; no error when the
+  keyboard and console leave little room on a tablet.
+- Secret variables set during a CLI run are masked in its reports.
+- Code samples quote unusual HTTP methods; "Save as Markdown doc" and
+  collection docs escape content and mask credentials.
+- OpenAPI contract checks no longer hang on self-referencing schemas or
+  deeply nested responses; export treats `{{host}}/users` as server plus
+  path.
+- gRPC replies that cannot be decoded show as an error. A failed MQTT
+  connection leaves nothing behind. A malformed GraphQL schema reply shows
+  an error instead of loading for ever.
+- Scripts that wait with `setTimeout(…, 0)` for `pm.sendRequest` no longer
+  time out.
+- "JSON field equals" works for objects and arrays. A URL without a scheme
+  works when a query value contains `://`. cURL import reads browser-copied
+  bodies and `-b` cookies.
+- Large collections scroll and type faster; large workspaces start faster.
+
 ## [1.6.2] - 2026-12-28
 
 ### Changed

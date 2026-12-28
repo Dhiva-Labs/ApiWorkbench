@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../services/load_target.dart';
+import '../services/memory_release.dart';
 import '../services/load_report.dart';
 import '../services/load_test.dart';
 import '../services/auth/auth.dart';
@@ -64,6 +67,7 @@ class _LoadTestScreenState extends State<LoadTestScreen> {
   @override
   void dispose() {
     _svc.dispose();
+    MemoryRelease.soon();
     super.dispose();
   }
 
@@ -71,8 +75,41 @@ class _LoadTestScreenState extends State<LoadTestScreen> {
       'Live totals for the run. A call passes when all its tests pass, or '
       'with no tests, when its status is below 400.';
 
-  void _start() {
+  /// Public hosts the user has agreed to load in this screen.
+  final Set<String> _agreedHosts = {};
+
+  Future<void> _start() async {
     final app = context.read<AppState>();
+    final vars = app.varsFor(widget.collectionId);
+    final public = publicHostsOf([
+      for (final s in _plan)
+        if (s.enabled) s.request.url,
+    ], vars).where((h) => !_agreedHosts.contains(h)).toList();
+    if (public.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Load test a public server?'),
+          content: Text(
+            'This run sends many requests to ${public.join(', ')}, which '
+            'is not on this computer or a private network. Only load-test '
+            'servers you own or have permission to test.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Run the test'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      _agreedHosts.addAll(public);
+    }
     _svc.start(
       plan: _plan,
       config: _config,
@@ -689,6 +726,25 @@ class _LoadTestScreenState extends State<LoadTestScreen> {
                 style: TextStyle(fontSize: 12, color: Palette.delete),
               ),
             ),
+          if (s.clientDelayMs >= LoadTestService.clientLimitMs)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.speed, size: 16, color: Palette.warning),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'This computer is the limit in this run, not the '
+                      'server: the times shown are too high. Use fewer '
+                      'parallel users or add think time for true times.',
+                      style: TextStyle(fontSize: 12, color: Palette.warning),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           const SizedBox(height: 8),
           HelpHover(
             'How far the run has got, by planned calls or by time. It keeps '
@@ -867,17 +923,35 @@ class _LoadTestScreenState extends State<LoadTestScreen> {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _saving = true);
     try {
-      final text = switch (format) {
-        'csv' => await buildLoadCsv(_svc),
-        'json' => await buildLoadJson(_svc, widget.title),
-        _ => await buildLoadHtml(_svc, widget.title),
-      };
+      // The CSV and JSON exports hold every call, which after a long run
+      // is more than fits in memory as one text and again as its bytes.
+      // On the desktops the picker gives back a real file, so it is asked
+      // for the place only and the report is then written there in pieces.
+      // The mobile pickers write the file themselves and need the bytes;
+      // the HTML report is capped and small either way.
+      final inPieces =
+          format != 'html' &&
+          (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
       final path = await savePickedFile(
         dialogTitle: 'Save load test report',
         fileName: '$_slug.$format',
         extensions: [format],
-        bytes: utf8.encode(text),
+        bytes: inPieces
+            ? Uint8List(0)
+            : utf8.encode(switch (format) {
+                'csv' => await buildLoadCsv(_svc),
+                'json' => await buildLoadJson(_svc, widget.title),
+                _ => await buildLoadHtml(_svc, widget.title),
+              }),
       );
+      if (path != null && inPieces) {
+        await writeLoadReport(
+          File(path),
+          format == 'csv'
+              ? loadCsvChunks(_svc)
+              : loadJsonChunks(_svc, widget.title),
+        );
+      }
       if (path != null) {
         messenger.showSnackBar(SnackBar(content: Text('Saved $path')));
       }

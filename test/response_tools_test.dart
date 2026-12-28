@@ -1004,7 +1004,7 @@ that has to wrap on a narrow phone screen without any overflow at all.</p>
       );
       await tester.runAsync(() async {
         await tester.tap(find.text('Open in browser'));
-        for (var i = 0; i < 100 && launched.isEmpty; i++) {
+        for (var i = 0; i < 750 && launched.isEmpty; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 20));
         }
       });

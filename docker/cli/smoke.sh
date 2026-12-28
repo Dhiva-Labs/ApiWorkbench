@@ -4,8 +4,8 @@
 #
 # Starts a throwaway HTTP server on 127.0.0.1 (python3) that serves
 # docker/cli/smoke/, then runs the image against it with --network host: the
-# version, a passing run with junit and json reports, a failing run (exit 1)
-# and a wrong option (exit 2). Needs docker (`sg docker -c` where the user is
+# version, a passing run with junit and json reports and a test script, a
+# failing run (exit 1) and a wrong option (exit 2). Needs docker (`sg docker -c` where the user is
 # not in the docker group yet) and python3. Linux only (--network host).
 set -euo pipefail
 
@@ -39,6 +39,10 @@ run run collection.json --env-var "base=http://127.0.0.1:$PORT" --no-color \
 grep -q 'failures="0"' "$WORK/out/report.xml" || fail "junit report has failures"
 grep -q '"passed": true' "$WORK/out/report.json" || fail "json report is not passed"
 echo "ok   a passing run exits 0 and writes both reports"
+# The collection has a test script: the image must hold the script engine's
+# files (assets/js next to bin and lib), or the run above exits 2.
+grep -q 'name="the script engine runs"' "$WORK/out/report.xml" || fail "the test script did not run"
+echo "ok   the test script ran"
 
 set +e
 run run collection.json --env-var "base=http://127.0.0.1:1" --no-color > /dev/null 2>&1

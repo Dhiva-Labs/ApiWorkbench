@@ -131,7 +131,7 @@ jobs:
           mkdir "$RUNNER_TEMP/cli-archive"
           tar -xzf "dist-cli/$NAME.tar.gz" -C "$RUNNER_TEMP/cli-archive"
           ls -lR "$RUNNER_TEMP/cli-archive"
-          for f in bin/apiworkbench-cli lib/libquickjs_ffi.so LICENSE README.txt; do
+          for f in bin/apiworkbench-cli lib/libquickjs_ffi.so assets/js/sandbox.js LICENSE README.txt; do
             [ -f "$RUNNER_TEMP/cli-archive/$NAME/$f" ] || { echo "::error::$f is not in the archive"; exit 1; }
           done
           file "$RUNNER_TEMP/cli-archive/$NAME/bin/apiworkbench-cli" | grep "$ELF_MACHINE"
@@ -344,7 +344,7 @@ jobs:
           if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
           Expand-Archive -Path $zip -DestinationPath $extract
           Get-ChildItem $extract -Recurse -File | ForEach-Object { $_.FullName.Substring($extract.Length) }
-          foreach ($f in 'bin\apiworkbench-cli.exe', 'lib\quickjs_ffi.dll', 'LICENSE', 'README.txt') {
+          foreach ($f in 'bin\apiworkbench-cli.exe', 'lib\quickjs_ffi.dll', 'assets\js\sandbox.js', 'LICENSE', 'README.txt') {
             if (-not (Test-Path (Join-Path $extract "$name\$f"))) { throw "$f is not in the zip" }
           }
           $fs = [IO.File]::OpenRead((Join-Path $extract "$name\bin\apiworkbench-cli.exe"))

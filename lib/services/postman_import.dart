@@ -29,7 +29,16 @@ ImportReport importApiFile(
   } catch (_) {
     throw const FormatException('The file is not valid JSON.');
   }
-  _importValue(json, report, keepFilePaths);
+  try {
+    _importValue(json, report, keepFilePaths);
+  } on TypeError catch (e) {
+    // A field of the wrong kind somewhere ("item": "x", a header that is a
+    // number): the file is damaged or not what it says it is.
+    throw FormatException(
+      'The file cannot be imported: a field holds the wrong kind of value '
+      '($e).',
+    );
+  }
   return report;
 }
 
@@ -345,6 +354,12 @@ class _V2 {
   /// A Postman request object (also an example's `originalRequest`) as a
   /// model. No `auth` key means "inherit from the folder or collection".
   RequestModel _requestObject(Object? req, String name, Object? fallbackDesc) {
+    if (req != null && req is! String && req is! Map) {
+      throw FormatException(
+        'The request "$name" cannot be imported: its "request" must be an '
+        'object or a URL, not ${req is List ? 'a list' : 'a ${req.runtimeType}'}.',
+      );
+    }
     final rq = req is String
         ? {'url': req, 'method': 'GET'}
         : (req as Map? ?? {});

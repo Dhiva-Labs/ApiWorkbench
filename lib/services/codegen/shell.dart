@@ -23,7 +23,7 @@ class CurlGenerator extends CodeGenerator {
     final method = switch (r.method) {
       'HEAD' => '-I ',
       'GET' when !r.hasBody => '',
-      _ => '-X ${r.method} ',
+      _ => '-X ${shMethod(r.method)} ',
     };
     final opts = <String>[
       if (!r.verifySsl) '--insecure',
@@ -108,7 +108,9 @@ class HttpieGenerator extends CodeGenerator {
     ].where((s) => s.isNotEmpty).toList();
     final items = <String>[
       for (final h in r.headersWithout(formType: r.body is UrlEncodedBody))
-        h.value.isEmpty ? shQuote('${h.key};') : shQuote('${h.key}:${h.value}'),
+        h.value.isEmpty
+            ? shQuote('${h.key};')
+            : shQuote('${h.key}:${_value(h.value)}'),
     ];
     String? stdin;
     switch (r.body) {
@@ -118,7 +120,7 @@ class HttpieGenerator extends CodeGenerator {
         parts.add('--raw ${shQuote(text)}');
       case UrlEncodedBody(:final fields):
         for (final f in fields) {
-          items.add(shQuote('${_key(f.name)}=${f.value}'));
+          items.add(shQuote('${_key(f.name)}=${_value(f.value)}'));
         }
       case MultipartBody(:final fields):
         for (final f in fields) {
@@ -126,20 +128,27 @@ class HttpieGenerator extends CodeGenerator {
             shQuote(
               f.isFile
                   ? '${_key(f.name)}@${f.value}'
-                  : '${_key(f.name)}=${f.value}',
+                  : '${_key(f.name)}=${_value(f.value)}',
             ),
           );
         }
       case FileBody(:final path):
         stdin = shQuote(path);
     }
-    final b = StringBuffer('http ${r.method} ${shQuote(r.url)}');
+    final b = StringBuffer('http ${shMethod(r.method)} ${shQuote(r.url)}');
     for (final o in [...parts, ...items]) {
       b.write(' \\\n  $o');
     }
     if (stdin != null) b.write(' \\\n  < $stdin');
     return b.toString();
   }
+
+  /// A value after `=` or `:`. HTTPie reads a leading `@` as "take the
+  /// value from this file" (`field=@path`, `Header:@path`) and a leading
+  /// `=` as part of another separator (`field==x` is a query parameter,
+  /// `Header:=x` a JSON field), so either is escaped to stay plain text.
+  static String _value(String v) =>
+      v.startsWith('@') || v.startsWith('=') ? '\\$v' : v;
 
   /// Field names escape the characters HTTPie reads as separators.
   static String _key(String name) =>
@@ -162,7 +171,7 @@ class WgetGenerator extends CodeGenerator {
     final opts = <String>[
       '--quiet',
       if (!r.verifySsl) '--no-check-certificate',
-      '--method ${r.method}',
+      '--method ${shMethod(r.method)}',
       for (final h in r.headers) '--header ${shQuote('${h.key}: ${h.value}')}',
     ];
     final notes = <String>[];

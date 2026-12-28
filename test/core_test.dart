@@ -24,6 +24,36 @@ void main() {
     expect(r.body, '{"user":"a"}');
   });
 
+  test('cURL import reads a command copied from a browser', () {
+    final r = fromCurl(r"""curl 'https://api.example.com/notes?x=1' \
+  -H 'accept: application/json' \
+  -H 'content-type: application/json' \
+  -b 'sid=abc123; theme=dark' \
+  --data-raw $'{"title":"it\'s here","text":"a\\nb","mark":"\u0021"}'""");
+    expect(r, isNotNull);
+    expect(r!.url, 'https://api.example.com/notes?x=1');
+    expect(r.method, 'POST');
+    expect(r.bodyType, BodyType.json);
+    // The $ is the quoting, not the body, and \' does not end the body.
+    expect(r.body, r'''{"title":"it's here","text":"a\nb","mark":"!"}''');
+    expect(r.headers.map((h) => '${h.key}: ${h.value}'), [
+      'accept: application/json',
+      'content-type: application/json',
+      'Cookie: sid=abc123; theme=dark',
+    ]);
+  });
+
+  test('cURL import does not take an option value for the URL', () {
+    final r = fromCurl(
+      "curl --max-time 30 -o out.json -A 'agent/1.0' -b cookies.txt "
+      'https://api.example.com/a',
+    );
+    expect(r!.url, 'https://api.example.com/a');
+    expect(r.method, 'GET');
+    expect(r.headers.single.key, 'User-Agent');
+    expect(r.headers.single.value, 'agent/1.0');
+  });
+
   test('cURL round trip keeps url and bearer auth', () {
     final r = RequestModel(
       method: 'GET',

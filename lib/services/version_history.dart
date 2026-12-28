@@ -28,8 +28,8 @@ class HistorySnapshot {
   final String summary;
 
   /// The collection as JSON text, without its secrets (issue #61). Kept as
-  /// text so fifty snapshots stay cheap in memory and are only parsed when
-  /// compared or restored.
+  /// text so the snapshots of an open history stay cheap in memory and are
+  /// only parsed when compared or restored.
   final String json;
 
   /// A fresh copy of the collection as it was. Snapshots keep no secrets;
@@ -94,8 +94,18 @@ class _Track {
   /// unchanged collection costs one hash and no I/O.
   String? seenHash;
 
-  /// Oldest first. Null until the file is read.
-  List<HistorySnapshot>? snaps;
+  /// Whether [lastHash] and [lastTime] say what the file holds: true once
+  /// it was read or written in this session.
+  bool known = false;
+
+  /// Hash and time of the newest snapshot in the file; null when it has
+  /// none. The snapshots themselves are not kept: each is a full copy of
+  /// the collection, so they are read when needed and let go again.
+  String? lastHash;
+  DateTime? lastTime;
+
+  /// Without a store there is no file: the snapshots live here instead.
+  List<HistorySnapshot>? memory;
 
   /// The latest state, waiting for the throttle to allow a snapshot.
   _Pending? pending;
@@ -110,9 +120,10 @@ class _Track {
 /// when its JSON really changed, at most once per [minInterval]; a change
 /// that arrives sooner waits as the collection's "latest" and is written
 /// by the next [record] the throttle allows, or by [flush]. At most
-/// [maxSnapshots] are kept per collection, in `history-<id>.json`. Files
-/// are read only for collections that changed or that the history dialog
-/// opens.
+/// [maxSnapshots] are kept per collection, and no more than [maxBytes] of
+/// them, in `history-<id>.json`. A file is read only when its collection
+/// changed or the history dialog opens it, and its snapshots are not kept
+/// in memory afterwards.
 ///
 /// There is no timer, so a change that is still waiting when the app quits
 /// is not written; call [flush] when the app is paused or closing to keep
@@ -130,6 +141,11 @@ class CollectionHistory {
 
   /// Older snapshots are dropped beyond this many.
   int maxSnapshots = 50;
+
+  /// Older snapshots are also dropped while a collection's snapshots hold
+  /// more JSON text than this, so the history of a large collection stays
+  /// a bounded file. The newest snapshot is always kept.
+  int maxBytes = 20 * 1024 * 1024;
 
   /// Collection id → newest snapshot hash.
   static const indexFile = 'history-index.json';
@@ -200,19 +216,45 @@ class CollectionHistory {
   /// Completes when every queued step has finished.
   Future<void> idle() => Future.wait([for (final t in _tracks.values) t.chain]);
 
-  /// The snapshots of [collectionId], newest first.
+  /// The snapshots of [collectionId], newest first. Read from the file on
+  /// every call; the caller holds them only as long as it shows them.
   Future<List<HistorySnapshot>> snapshots(String collectionId) {
     final t = _tracks.putIfAbsent(collectionId, _Track.new);
     final done = Completer<List<HistorySnapshot>>();
     _enqueue(t, () async {
       try {
-        await _ensureLoaded(collectionId, t);
-        done.complete(t.snaps!.reversed.toList());
+        final snaps = await _read(collectionId, t);
+        done.complete(snaps.reversed.toList());
       } catch (_) {
         done.complete(const []);
       }
     });
     return done.future;
+  }
+
+  /// Drops the history of a collection that was deleted: its file, its
+  /// place in the index and what is waiting to be written.
+  Future<void> forget(String collectionId) {
+    final t = _tracks.putIfAbsent(collectionId, _Track.new);
+    _enqueue(t, () async {
+      t
+        ..pending = null
+        ..seenHash = null
+        ..memory = null
+        ..known = false
+        ..lastHash = null
+        ..lastTime = null;
+      final store = _store;
+      if (store == null) return;
+      if (store is JsonStoreWithDelete) {
+        await store.deleteJson(fileName(collectionId));
+      }
+      await _loadIndex();
+      if (_index!.remove(collectionId) != null) {
+        await store.writeJson(indexFile, _index!);
+      }
+    });
+    return t.chain;
   }
 
   /// Snapshots [c] as it is now, ignoring the throttle. Returns the new
@@ -226,16 +268,16 @@ class CollectionHistory {
     final done = Completer<HistorySnapshot?>();
     _enqueue(t, () async {
       try {
-        await _ensureLoaded(c.id, t);
-        final last = t.snaps!.isEmpty ? null : t.snaps!.last;
+        final snaps = await _read(c.id, t);
+        final last = snaps.isEmpty ? null : snaps.last;
         if (last != null && last.hash == hash) {
           t.pending = null;
           done.complete(last);
           return;
         }
         t.pending = _Pending(json, hash, now);
-        await _commit(c.id, t);
-        done.complete(t.snaps!.last);
+        await _commit(c.id, t, snaps);
+        done.complete(snaps.last);
       } catch (_) {
         done.complete(null);
       }
@@ -261,14 +303,33 @@ class CollectionHistory {
     };
   }();
 
-  Future<void> _ensureLoaded(String id, _Track t) async {
-    if (t.snaps != null) return;
-    final raw = await _store?.readJson(fileName(id));
-    final list = raw is Map<String, dynamic> ? raw['snapshots'] : null;
-    t.snaps = [
-      if (list is List<dynamic>)
-        for (final e in list) ?HistorySnapshot.fromJson(e),
-    ];
+  /// The snapshots in [id]'s file, oldest first, as a list of the
+  /// caller's own. Notes the newest one's hash and time on [t].
+  Future<List<HistorySnapshot>> _read(String id, _Track t) async {
+    final store = _store;
+    final List<HistorySnapshot> snaps;
+    if (store == null) {
+      snaps = [...?t.memory];
+    } else {
+      final raw = await store.readJson(fileName(id));
+      final list = raw is Map<String, dynamic> ? raw['snapshots'] : null;
+      // A file from before snapshots left out secrets is normally brought
+      // up to date once, at start. One that turns up later (written by an
+      // older version since) loses its secrets here, before it is shown
+      // or written again.
+      final old = raw is Map && raw['v'] != formatVersion;
+      snaps = [
+        if (list is List<dynamic>)
+          for (final e in list)
+            if (HistorySnapshot.fromJson(e) case final s?)
+              ?(old ? _withoutSecrets(s) : s),
+      ];
+    }
+    t
+      ..known = true
+      ..lastHash = snaps.isEmpty ? null : snaps.last.hash
+      ..lastTime = snaps.isEmpty ? null : snaps.last.time;
+    return snaps;
   }
 
   Future<void> _observe(
@@ -279,35 +340,47 @@ class CollectionHistory {
     DateTime now,
   ) async {
     await _loadIndex();
-    if (t.snaps == null) {
+    List<HistorySnapshot>? snaps;
+    if (!t.known) {
       // Same as the newest snapshot on disk: nothing to read or write.
       if (_index![id] == hash) return;
-      await _ensureLoaded(id, t);
+      snaps = await _read(id, t);
     }
-    final last = t.snaps!.isEmpty ? null : t.snaps!.last;
-    if (last != null && last.hash == hash) {
+    if (t.lastHash == hash) {
       t.pending = null;
       return;
     }
     t.pending = _Pending(json, hash, now);
-    await _writeIfAllowed(id, t, now);
+    await _writeIfAllowed(id, t, now, snaps);
   }
 
-  Future<void> _writeIfAllowed(String id, _Track t, DateTime now) async {
-    if (t.pending == null || t.snaps == null) return;
-    final last = t.snaps!.isEmpty ? null : t.snaps!.last;
-    if (last == null || now.difference(last.time) >= minInterval) {
-      await _commit(id, t);
+  /// [snaps] is the file's content when the caller has just read it.
+  Future<void> _writeIfAllowed(
+    String id,
+    _Track t,
+    DateTime now, [
+    List<HistorySnapshot>? snaps,
+  ]) async {
+    if (t.pending == null || !t.known) return;
+    final last = t.lastTime;
+    if (last == null || now.difference(last) >= minInterval) {
+      await _commit(id, t, snaps);
     }
   }
 
-  /// Turns the waiting latest state into a snapshot and saves the file.
-  Future<void> _commit(String id, _Track t) async {
+  /// Turns the waiting latest state into a snapshot and saves the file:
+  /// [snaps] (what the file holds, read now when not given) plus the new
+  /// one. The format keeps every snapshot in one JSON document, so the
+  /// file is rewritten whole; only this call holds its content.
+  Future<void> _commit(
+    String id,
+    _Track t, [
+    List<HistorySnapshot>? snaps,
+  ]) async {
     final p = t.pending;
     if (p == null) return;
-    await _ensureLoaded(id, t);
+    snaps ??= await _read(id, t);
     t.pending = null;
-    final snaps = t.snaps!;
     final prev = snaps.isEmpty ? null : snaps.last;
     snaps.add(
       HistorySnapshot(
@@ -317,18 +390,51 @@ class CollectionHistory {
         json: p.json,
       ),
     );
-    if (snaps.length > maxSnapshots) {
-      snaps.removeRange(0, snaps.length - maxSnapshots);
-    }
+    _trim(snaps);
     final store = _store;
+    if (store == null) {
+      t.memory = snaps;
+    } else {
+      try {
+        await store.writeJson(fileName(id), {
+          'v': formatVersion,
+          'snapshots': [for (final s in snaps) s.toJson()],
+        });
+      } catch (_) {
+        // Not written: it waits again, and the next record retries.
+        t.pending ??= p;
+        rethrow;
+      }
+    }
+    t
+      ..lastHash = p.hash
+      ..lastTime = p.time;
     if (store == null) return;
-    await store.writeJson(fileName(id), {
-      'v': formatVersion,
-      'snapshots': [for (final s in snaps) s.toJson()],
-    });
     await _loadIndex();
     _index![id] = p.hash;
     await store.writeJson(indexFile, _index!);
+  }
+
+  /// [s] without secrets, or null when its JSON cannot be read.
+  static HistorySnapshot? _withoutSecrets(HistorySnapshot s) {
+    try {
+      return s.withoutSecrets();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Drops the oldest of [snaps] beyond [maxSnapshots] and [maxBytes].
+  void _trim(List<HistorySnapshot> snaps) {
+    var drop = snaps.length > maxSnapshots ? snaps.length - maxSnapshots : 0;
+    var size = 0;
+    for (var i = drop; i < snaps.length; i++) {
+      size += snaps[i].json.length;
+    }
+    while (size > maxBytes && drop < snaps.length - 1) {
+      size -= snaps[drop++].json.length;
+    }
+    if (drop > 0) snaps.removeRange(0, drop);
   }
 
   static String _summarize(HistorySnapshot? prev, String json) {

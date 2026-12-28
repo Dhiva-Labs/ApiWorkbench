@@ -133,15 +133,40 @@ class RequestExecutor {
   final HttpService http;
   ScriptEngine? engine;
 
-  /// Flows running now, by [ExecContext.tabId].
-  final Map<String, FlowCancel> _flows = {};
+  /// Executions running now, by [ExecContext.tabId].
+  final Map<String, FlowCancel> _running = {};
 
-  /// Stops the flow running for [tabId], if any (HTTP requests are
-  /// cancelled through [HttpService.cancel]).
+  /// Stops the flow running for [tabId], if any, and keeps what the
+  /// execution has not started yet from starting. Requests already in
+  /// flight are left alone; [cancel] stops those too.
   void cancelFlow(String tabId, [String reason = 'Cancelled.']) =>
-      _flows[tabId]?.cancel(reason);
+      _running[tabId]?.cancel(reason);
+
+  /// Stops the execution running for [tabId], if any: its request in
+  /// flight, the requests its scripts and its auth are sending, and its
+  /// flow. Whatever it has not started yet (the send after a pre-request
+  /// script, the test scripts) does not start.
+  void cancel(String tabId, [String reason = 'Cancelled.']) {
+    cancelFlow(tabId, reason);
+    http.cancel(tabId);
+    http.cancel('$tabId-script');
+  }
 
   Future<ExecResult> execute(RequestModel request, ExecContext ctx) async {
+    final cancel = FlowCancel();
+    _running[ctx.tabId] = cancel;
+    try {
+      return await _execute(request, ctx, cancel);
+    } finally {
+      if (identical(_running[ctx.tabId], cancel)) _running.remove(ctx.tabId);
+    }
+  }
+
+  Future<ExecResult> _execute(
+    RequestModel request,
+    ExecContext ctx,
+    FlowCancel cancel,
+  ) async {
     final skipReason = flowSkipReason(request.kind);
     if (skipReason != null) {
       return ExecResult(
@@ -183,13 +208,18 @@ class RequestExecutor {
       iterationCount: ctx.iterationCount,
       collectionName: col?.name ?? '',
     );
-    Future<ResponseData> sendFromScript(RequestModel r) => http.send(
-      r,
-      ctx.scopes.resolve(),
-      tabId: '${ctx.tabId}-script',
-      record: ctx.record,
-      source: 'script',
-    );
+    Future<ResponseData> sendFromScript(RequestModel r) async {
+      // A script still running after Cancel sends nothing more.
+      if (cancel.isCancelled) return ResponseData(error: 'Request cancelled.');
+      return http.send(
+        r,
+        ctx.scopes.resolve(),
+        tabId: '${ctx.tabId}-script',
+        record: ctx.record,
+        source: 'script',
+        isCancelled: () => cancel.isCancelled,
+      );
+    }
 
     if (engine != null) {
       final pre = scriptChain(working, col, ScriptPhase.preRequest);
@@ -234,6 +264,28 @@ class RequestExecutor {
       }
     }
 
+    // Cancelled while the pre-request scripts ran: nothing is sent.
+    if (cancel.isCancelled) {
+      final flow = runsAsFlow(working.kind);
+      final message = flow ? cancel.reason : 'Request cancelled.';
+      return ExecResult(
+        response: ResponseData(error: message),
+        sent: working,
+        scriptTests: tests,
+        logs: logs,
+        next: next,
+        flow: flow
+            ? FlowResult(
+                kind: working.kind,
+                opened: false,
+                steps: const [],
+                transcript: const [],
+                error: message,
+              )
+            : null,
+      );
+    }
+
     if (runsAsFlow(working.kind)) {
       return _runFlow(
         working,
@@ -244,6 +296,7 @@ class RequestExecutor {
         logs,
         tests,
         next,
+        cancel,
       );
     }
 
@@ -267,6 +320,7 @@ class RequestExecutor {
       onAuthUpdated: authUpdated,
       record: ctx.record,
       source: ctx.source,
+      isCancelled: () => cancel.isCancelled,
     );
 
     String? scriptError;
@@ -350,6 +404,7 @@ extension on RequestExecutor {
     List<ConsoleLine> logs,
     List<ScriptTestResult> tests,
     NextRequest? next,
+    FlowCancel cancel,
   ) async {
     final settings = http.settings;
     final vars = ctx.scopes.resolve();
@@ -412,8 +467,6 @@ extension on RequestExecutor {
       default:
         break;
     }
-    final cancel = FlowCancel();
-    _flows[ctx.tabId] = cancel;
     FlowResult flow;
     try {
       flow = await runFlow(
@@ -432,8 +485,6 @@ extension on RequestExecutor {
         transcript: const [],
         error: 'The flow could not run: $e',
       );
-    } finally {
-      if (identical(_flows[ctx.tabId], cancel)) _flows.remove(ctx.tabId);
     }
     final res = ResponseData(
       error: flow.opened && flow.error == null

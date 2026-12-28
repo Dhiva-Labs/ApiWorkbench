@@ -4,16 +4,20 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>ApiWorkbench</name>
-  <summary>Build and test HTTP requests</summary>
+  <summary>Build, test and automate APIs</summary>
   <description>
-    <p>A Postman-style workbench for APIs, with request collections and folders, environments and collection variables, and Postman import.</p>
+    <p>Send a request, read the response and turn it into a test. ApiWorkbench is free and open source, needs no account, and sends only the requests you make.</p>
     <ul>
-      <li>Response assertions and captures</li>
-      <li>A collection runner</li>
-      <li>Load testing with call logs and HTML, CSV and JSON reports</li>
-      <li>Passwords and tokens kept in the system keychain</li>
+      <li>Send REST, GraphQL, gRPC, WebSocket, Socket.IO, Server-Sent Events and MQTT requests</li>
+      <li>Import Postman collections, OpenAPI and Swagger specs, HAR files and cURL commands</li>
+      <li>Write pre-request and test scripts, or add checks without code</li>
+      <li>Check responses against an OpenAPI spec</li>
+      <li>Run a collection with a CSV or JSON data file</li>
+      <li>Load test with up to 1,000 parallel users and save a report</li>
+      <li>Mock server: serve a collection's saved examples from a local address</li>
+      <li>Keep passwords and tokens in the system keychain</li>
     </ul>
-    <p>Includes apiworkbench-cli, which runs a collection from the command line for CI.</p>
+    <p>Includes apiworkbench-cli, which runs the same collections from the command line and in CI, with JUnit reports.</p>
   </description>
   <launchable type="desktop-id">com.dhivalabs.api_workbench.desktop</launchable>
   <provides>

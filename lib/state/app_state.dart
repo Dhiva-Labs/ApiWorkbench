@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
 import '../models/models.dart';
+import '../services/memory_release.dart';
 import '../services/assertions.dart' show wantsContract;
 import '../services/cookie_store.dart';
 import '../services/executor.dart';
@@ -20,6 +21,7 @@ import '../services/var_scopes.dart';
 import '../services/version_history.dart';
 import '../ui/help_tip.dart';
 import 'console_log.dart';
+import 'mock_controller.dart';
 
 /// One open editor tab: a working copy of a request plus its latest response.
 class RequestTab {
@@ -84,6 +86,13 @@ class AppState extends ChangeNotifier {
 
   /// Every exchange and script line, for the console panel.
   final ConsoleLog console = ConsoleLog();
+
+  /// The built-in mock server (nothing is allocated until it is started).
+  late final MockController mock = MockController(
+    collectionById: collectionById,
+    variablesFor: (c) => scopesFor(c.id).resolve(),
+    workspace: this,
+  );
   StreamSubscription<Object>? _exchangeSub;
 
   /// Injected in tests so the sound library lives in a temp directory.
@@ -92,6 +101,15 @@ class AppState extends ChangeNotifier {
   bool loaded = false;
   bool _disposed = false;
 
+  /// Why the saved data could not be read at start, or null. [loaded] stays
+  /// false; the home screen shows this with [dataFolder] and offers
+  /// [retryLoad].
+  String? loadError;
+
+  /// The folder the data files are in, when the system can tell; found only
+  /// after a failed load, for the message shown with [loadError].
+  String? dataFolder;
+
   @override
   void dispose() {
     _disposed = true;
@@ -99,6 +117,7 @@ class AppState extends ChangeNotifier {
     for (final t in tabs) {
       _closeSession(t);
     }
+    mock.dispose();
     http.dispose();
     scripts?.dispose();
     console.dispose();
@@ -187,6 +206,46 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _init() async {
+    try {
+      await _load();
+    } catch (e) {
+      // One file that cannot be read must not leave the app on its spinner
+      // for good: say so instead, and let the user try again.
+      await _findDataFolder();
+      if (_disposed) return;
+      loadError = '$e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> _findDataFolder() async {
+    try {
+      dataFolder = await _storage.folderPath();
+    } catch (_) {
+      // The message then goes without the folder.
+    }
+  }
+
+  /// Data files that were set aside at start because they could not be
+  /// read, by the names they have now in [dataFolder]. The app started
+  /// without what they hold; the home screen says so once.
+  List<String> get setAsideFiles => _storage.setAsideFiles;
+
+  /// Why the newest save did not reach the disk, or null while saving
+  /// works. The home screen shows it for as long as it lasts.
+  ValueListenable<String?> get saveError => _storage.saveError;
+
+  /// Reads the data folder again after a failed load (see [loadError]).
+  Future<void> retryLoad() async {
+    if (loaded || loadError == null) return;
+    loadError = null;
+    notifyListeners();
+    await _exchangeSub?.cancel();
+    _exchangeSub = null;
+    await _init();
+  }
+
+  Future<void> _load() async {
     collections = await _storage.loadCollections();
     final (envs, activeId) = await _storage.loadEnvironments();
     environments = envs;
@@ -200,6 +259,8 @@ class AppState extends ChangeNotifier {
     hoverHelpEnabled.value = settings.hoverHelp;
     if (_disposed) return;
     http.configure(settings);
+    if (_storage.setAsideFiles.isNotEmpty) await _findDataFolder();
+    if (_disposed) return;
     if (tabs.isEmpty) newTab();
     loaded = true;
     notifyListeners();
@@ -243,8 +304,30 @@ class AppState extends ChangeNotifier {
     if (envs.isNotEmpty) {
       _storage.saveEnvironments(environments, activeEnvironmentId);
     }
+    _refreshTabs({for (final c in cols) c.id});
     notifyListeners();
     return (cols.length, envs.length);
+  }
+
+  /// After the collections [ids] were replaced (a restored version, an
+  /// import of the same collection): open tabs without unsaved edits show
+  /// their request as it is now, and close when it is gone. Otherwise the
+  /// next save would quietly put the old copy back. Tabs with unsaved
+  /// edits are left alone; saving them is the user's own choice.
+  void _refreshTabs(Set<String> ids) {
+    for (var i = tabs.length - 1; i >= 0; i--) {
+      final t = tabs[i];
+      if (t.dirty || !ids.contains(t.sourceCollectionId)) continue;
+      RequestModel? now;
+      for (final r in collectionById(t.sourceCollectionId)!.requests) {
+        if (r.id == t.request.id) now = r;
+      }
+      if (now == null) {
+        closeTab(i);
+      } else {
+        t.request = now.clone(sameId: true);
+      }
+    }
   }
 
   /// Adds the collections and environments of an import (see
@@ -373,14 +456,19 @@ class AppState extends ChangeNotifier {
   }
 
   void closeTab(int index) {
-    http.cancel(tabs[index].id);
-    executor.cancelFlow(_flowTabId(tabs[index]), 'The tab was closed.');
+    executor.cancel(tabs[index].id);
+    executor.cancel(_flowTabId(tabs[index]), 'The tab was closed.');
     _closeSession(tabs[index]);
     tabs.removeAt(index);
+    // A closed tab may have held a large response or a long message log.
+    MemoryRelease.soon();
     if (tabs.isEmpty) {
       newTab();
       return;
     }
+    // Closing a tab to the left moves the active one a place down; keep it
+    // active rather than its right-hand neighbour.
+    if (index < activeTabIndex) activeTabIndex--;
     if (activeTabIndex >= tabs.length) activeTabIndex = tabs.length - 1;
     notifyListeners();
   }
@@ -558,6 +646,7 @@ class AppState extends ChangeNotifier {
       HistoryEntry(
         request: tab.request.clone()
           ..examples = []
+          ..body = historyBody(tab.request.body)
           ..untrustedScripts = untrusted,
         statusCode: res.statusCode,
         durationMs: res.durationMs,
@@ -571,7 +660,7 @@ class AppState extends ChangeNotifier {
 
   void cancelActive() {
     final tab = activeTab;
-    if (tab != null) http.cancel(tab.id);
+    if (tab != null) executor.cancel(tab.id);
   }
 
   // ---------------- Flows ----------------
@@ -622,8 +711,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// Stops [tab]'s running flow.
-  void stopFlow(RequestTab tab) =>
-      executor.cancelFlow(_flowTabId(tab), 'Stopped.');
+  void stopFlow(RequestTab tab) => executor.cancel(_flowTabId(tab), 'Stopped.');
 
   // ---------------- Collections ----------------
 
@@ -642,6 +730,8 @@ class AppState extends ChangeNotifier {
   void deleteCollection(CollectionModel c) {
     collections.remove(c);
     _persistCollections();
+    // Its version history goes with it, or the file would stay for good.
+    collectionHistory.forget(c.id);
   }
 
   /// Saves the active tab's request into [collection] (updating in place if it

@@ -179,6 +179,52 @@ void main() {
       },
     );
 
+    test('a zero-delay timer loop does not starve a pending request', () async {
+      final scopes = VarScopes(session: {'base': base});
+      final out = await engine.run([
+        ScriptSource(r'''
+          let answer = null;
+          pm.sendRequest(pm.variables.get('base') + '/token?n=3', (err, res) => {
+            answer = err ? String(err) : res.json().token;
+          });
+          await new Promise((done) => {
+            (function check() {
+              if (answer !== null) done();
+              else setTimeout(check, 0);
+            })();
+          });
+          pm.test('answered', () => pm.expect(answer).to.equal('tok-3'));
+        ''', 'Request R'),
+      ], ctx(scopes: scopes, send: sender(scopes), timeoutMs: 3000));
+      expect(out.error, isNull);
+      expect(out.tests.single.pass, isTrue, reason: out.tests.single.error);
+    });
+
+    test('requests past the limit at once fail with a clear error', () async {
+      final scopes = VarScopes(session: {'base': base});
+      final out = await engine.run([
+        ScriptSource(r'''
+          const b = pm.variables.get('base');
+          const results = await Promise.all(Array.from({ length: 40 }, (_, i) =>
+            pm.sendRequest(b + '/token?n=' + i).then(() => 'ok', (e) => e.message)));
+          pm.variables.set('ok', String(results.filter((r) => r === 'ok').length));
+          pm.variables.set('refused', results.find((r) => r !== 'ok'));
+          // Those have finished, so there is room again.
+          const later = await pm.sendRequest(b + '/token?n=99');
+          pm.test('room again', () => pm.expect(later.json().token).to.equal('tok-99'));
+        ''', 'Request R'),
+      ], ctx(scopes: scopes, send: sender(scopes)));
+      expect(out.error, isNull);
+      expect(out.tests.single.pass, isTrue, reason: out.tests.single.error);
+      expect(scopes.local['ok'], '32');
+      expect(
+        scopes.local['refused'],
+        'Too many pm.sendRequest calls at once: more than 32 are waiting for '
+        'an answer. Wait for some to finish before sending more.',
+      );
+      expect(seen, hasLength(33));
+    });
+
     test('scripts cannot upload local files', () async {
       final scopes = VarScopes(session: {'base': base});
       final out = await engine.run([

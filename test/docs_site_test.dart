@@ -448,8 +448,16 @@ void main() {
       final req = site['req-get-b-users-b-script-alert-1-script.html']!;
       expect(req, contains('{{baseUrl}}/users'));
       expect(req, contains('{{token}}'));
-      // The basic auth is shown as a mask, never as base64 of user:pass.
+      // The basic auth is shown as a mask, never as base64 of user:pass,
+      // and the page says that it is a placeholder, not text to send.
       expect(req, contains('base64(ada:$docMask)'));
+      expect(
+        req,
+        contains(
+          'Basic auth: &quot;base64(user:password)&quot; in the samples is a '
+          'placeholder, not text to send.',
+        ),
+      );
       final aws = site.entries.firstWhere(
         (e) => e.key.startsWith('req-signed'),
       );

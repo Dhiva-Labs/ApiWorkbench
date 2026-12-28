@@ -15,9 +15,11 @@ import 'cookies_dialog.dart';
 import 'export_dialog.dart';
 import 'help_tip.dart';
 import 'import_dialog.dart';
+import 'mock_server_screen.dart';
 import 'logo.dart';
 import 'mode_toggle.dart';
 import 'protocols/protocol_view.dart';
+import 'protocols/protocol_widgets.dart' show saveOrAsk;
 import 'request_editor.dart';
 import 'response_view.dart';
 import 'script_consent_dialog.dart';
@@ -60,6 +62,89 @@ void _quickSave(BuildContext context, AppState state) {
   messenger.showSnackBar(SnackBar(content: Text('Saved to "${col.name}"')));
 }
 
+/// The key of a tab's editor. It changes with the tab and also when the
+/// tab's request object is replaced (Sync from spec, a restored version), so
+/// the editor starts over with the new request instead of keeping the old
+/// text in its fields and writing it back on the next keystroke.
+Key _editorKey(RequestTab tab) => ObjectKey(tab.request);
+
+enum _CloseChoice { save, discard }
+
+/// Closes the tab at [index]. A tab with unsaved edits asks first: Save
+/// (the usual save, which asks for a collection when the request has none),
+/// Discard or Cancel. Returns false when the tab stays open.
+Future<bool> _closeTabAsking(
+  BuildContext context,
+  AppState state,
+  int index,
+) async {
+  if (index < 0 || index >= state.tabs.length) return false;
+  final tab = state.tabs[index];
+  if (tab.dirty) {
+    // Show the tab the question is about; saving works on the active tab.
+    if (state.activeTabIndex != index) state.selectTab(index);
+    final r = tab.request;
+    final name = r.name == 'Untitled request' && r.url.isNotEmpty
+        ? r.url
+        : r.name;
+    final choice = await showDialog<_CloseChoice>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Close without saving?'),
+        content: SizedBox(
+          width: 400,
+          child: Text(
+            '"$name" has changes that are not saved. Closing the tab '
+            'discards them.',
+            style: const TextStyle(height: 1.45),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, _CloseChoice.discard),
+            child: const Text('Discard'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, _CloseChoice.save),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !context.mounted) return false;
+    if (choice == _CloseChoice.save) {
+      if (state.activeTab != tab) return false;
+      await saveOrAsk(context, state, tab);
+      if (tab.dirty) return false; // choosing a collection was cancelled
+    }
+  }
+  final at = state.tabs.indexOf(tab);
+  if (at >= 0) state.closeTab(at);
+  return true;
+}
+
+/// Back on the home screen while tabs have unsaved edits. A drawer or
+/// another layer of the page closes as usual. Otherwise each unsaved tab
+/// asks as it does when closed, and the app is left only once none remains.
+Future<void> _leaveAsking(BuildContext context, AppState state) async {
+  if (ModalRoute.of(context)?.willHandlePopInternally ?? false) {
+    Navigator.of(context).pop();
+    return;
+  }
+  while (true) {
+    final unsaved = state.tabs.indexWhere((t) => t.dirty);
+    if (unsaved < 0) break;
+    if (!context.mounted) return;
+    if (!await _closeTabAsking(context, state, unsaved)) return;
+  }
+  await SystemNavigator.pop();
+}
+
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
@@ -67,35 +152,287 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     if (!state.loaded) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator(strokeWidth: 2.5)),
+      return Scaffold(
+        body: state.loadError == null
+            ? const Center(child: CircularProgressIndicator(strokeWidth: 2.5))
+            : _LoadFailed(state: state),
       );
     }
     // Sending from an imported collection asks before its scripts run.
     state.askScriptConsent = (q) => showScriptConsentDialog(context, q);
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.enter, control: true): () =>
-            state.sendActive(),
-        const SingleActivator(LogicalKeyboardKey.keyT, control: true): () =>
-            state.newTab(),
-        const SingleActivator(LogicalKeyboardKey.keyW, control: true): () =>
-            state.closeTab(state.activeTabIndex),
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
-            _quickSave(context, state),
-        const SingleActivator(LogicalKeyboardKey.keyO, control: true): () =>
-            showImportDialog(context),
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
-            responseFindRequests.value++,
+    final shortcuts = <LogicalKeyboardKey, VoidCallback>{
+      LogicalKeyboardKey.enter: () => state.sendActive(),
+      LogicalKeyboardKey.keyT: () => state.newTab(),
+      LogicalKeyboardKey.keyW: () =>
+          _closeTabAsking(context, state, state.activeTabIndex),
+      LogicalKeyboardKey.keyS: () => _quickSave(context, state),
+      LogicalKeyboardKey.keyO: () => showImportDialog(context),
+      LogicalKeyboardKey.keyF: () => responseFindRequests.value++,
+    };
+    final mac = Theme.of(context).platform == TargetPlatform.macOS;
+    return _StorageNotices(
+      state: state,
+      child: _shell(context, state, shortcuts, mac),
+    );
+  }
+
+  Widget _shell(
+    BuildContext context,
+    AppState state,
+    Map<LogicalKeyboardKey, VoidCallback> shortcuts,
+    bool mac,
+  ) {
+    return PopScope(
+      // Android's Back button would leave the app; with unsaved tabs it
+      // asks first.
+      canPop: !state.tabs.any((t) => t.dirty),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leaveAsking(context, state);
       },
-      child: FocusScope(
-        autofocus: true,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final wide =
-                constraints.maxWidth >= 900 && constraints.maxHeight >= 600;
-            return wide ? const _DesktopLayout() : const _MobileLayout();
+      child: CallbackShortcuts(
+        bindings: {
+          for (final s in shortcuts.entries) ...{
+            SingleActivator(s.key, control: true): s.value,
+            // Mac keyboards use Cmd for these; Ctrl works there as well.
+            if (mac) SingleActivator(s.key, meta: true): s.value,
           },
+        },
+        child: FocusScope(
+          autofocus: true,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final wide =
+                  constraints.maxWidth >= 900 && constraints.maxHeight >= 600;
+              return wide ? const _DesktopLayout() : const _MobileLayout();
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tells the user about two things the storage cannot fix by itself: data
+/// files it set aside at start (once, in a dialog that names them), and
+/// saves that are failing (a banner, for as long as they fail).
+class _StorageNotices extends StatefulWidget {
+  const _StorageNotices({required this.state, required this.child});
+
+  final AppState state;
+  final Widget child;
+
+  @override
+  State<_StorageNotices> createState() => _StorageNoticesState();
+}
+
+class _StorageNoticesState extends State<_StorageNotices> {
+  bool _bannerShown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.state.saveError.addListener(_saveErrorChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _saveErrorChanged();
+      if (widget.state.setAsideFiles.isNotEmpty) _tellSetAside();
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.state.saveError.removeListener(_saveErrorChanged);
+    super.dispose();
+  }
+
+  void _saveErrorChanged() {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    final error = widget.state.saveError.value;
+    if (_bannerShown) {
+      messenger.hideCurrentMaterialBanner();
+      _bannerShown = false;
+    }
+    if (error == null) return;
+    _bannerShown = true;
+    messenger.showMaterialBanner(
+      MaterialBanner(
+        backgroundColor: Palette.delete.withValues(alpha: 0.12),
+        leading: Icon(Icons.save_outlined, color: Palette.delete),
+        content: Text(
+          'Your changes are not being saved. $error. Free some disk space '
+          'or check the data folder; saving is tried again with your next '
+          'change.',
+          style: TextStyle(fontSize: 12.5, color: Palette.text),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              messenger.hideCurrentMaterialBanner();
+              _bannerShown = false;
+            },
+            child: const Text('Hide'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _tellSetAside() async {
+    final files = List.of(widget.state.setAsideFiles);
+    final folder = widget.state.dataFolder;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Some saved data could not be read'),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'ApiWorkbench started without what these files hold, '
+                'because they were damaged or not in the form it expects. '
+                'Nothing was deleted: each file was kept under a new name.',
+                style: TextStyle(height: 1.45),
+              ),
+              const SizedBox(height: 10),
+              for (final f in files)
+                SelectableText(
+                  f,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12.5,
+                  ),
+                ),
+              if (folder != null) ...[
+                const SizedBox(height: 10),
+                const Text('They are in this folder:'),
+                SelectableText(
+                  folder,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12.5,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Text(
+                'To try a file again, close ApiWorkbench, repair the file '
+                'and give it back its name without the ".damaged-…" ending.',
+                style: TextStyle(color: Palette.textDim, height: 1.45),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          if (folder != null)
+            TextButton(
+              onPressed: () => Clipboard.setData(ClipboardData(text: folder)),
+              child: const Text('Copy folder path'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Shown instead of the app when the saved data could not be read at
+/// start: where the data is, that it was left as it is, and Retry.
+class _LoadFailed extends StatelessWidget {
+  const _LoadFailed({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final folder = state.dataFolder;
+    final body = TextStyle(fontSize: 13, color: Palette.textDim, height: 1.45);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: Palette.delete.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.error_outline,
+                  color: Palette.delete,
+                  size: 26,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Your saved data could not be opened',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  color: Palette.text,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                folder == null
+                    ? 'ApiWorkbench could not read one of the files in its '
+                          'data folder. The files were not changed.'
+                    : 'ApiWorkbench could not read one of the files in its '
+                          'data folder. The files were not changed. The '
+                          'folder is:',
+                textAlign: TextAlign.center,
+                style: body,
+              ),
+              if (folder != null) ...[
+                const SizedBox(height: 8),
+                SelectableText(
+                  folder,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontFamily: 'monospace',
+                    color: Palette.text,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Text(
+                'Close any other ApiWorkbench window, or put back a copy of '
+                'the folder from a backup, then try again.',
+                textAlign: TextAlign.center,
+                style: body,
+              ),
+              const SizedBox(height: 10),
+              SelectableText(
+                'Details: ${state.loadError}',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11.5, color: Palette.textDim),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: state.retryLoad,
+                icon: const Icon(Icons.refresh, size: 17),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -153,8 +490,8 @@ class _DesktopLayoutState extends State<_DesktopLayout> {
     final editor = ColoredBox(
       color: Palette.surface,
       child: http
-          ? RequestEditor(key: ValueKey(tab.id), tab: tab)
-          : ProtocolEditor(key: ValueKey(tab.id), tab: tab),
+          ? RequestEditor(key: _editorKey(tab), tab: tab)
+          : ProtocolEditor(key: _editorKey(tab), tab: tab),
     );
     final response = ColoredBox(
       color: Palette.surface,
@@ -210,9 +547,14 @@ class _DesktopLayoutState extends State<_DesktopLayout> {
                     builder: (context, box) => ValueListenableBuilder<double>(
                       valueListenable: _split,
                       builder: (context, split, _) {
-                        final editorH = ((box.maxHeight - 9) * split).clamp(
-                          120.0,
-                          box.maxHeight - 129,
+                        // Each pane keeps 120 px, or half of what there is
+                        // when that is less than both need (the keyboard
+                        // and the console open on a tablet).
+                        final room = math.max(0.0, box.maxHeight - 9);
+                        final least = math.min(120.0, room / 2);
+                        final editorH = (room * split).clamp(
+                          least,
+                          room - least,
                         );
                         return Column(
                           children: [
@@ -366,6 +708,22 @@ class _NavRail extends StatelessWidget {
                 'included, plus console.log output from scripts.',
             selected: consoleOpen,
             onTap: onToggleConsole,
+          ),
+          ListenableBuilder(
+            listenable: state.mock,
+            builder: (context, _) => _RailItem(
+              icon: Icons.dns_outlined,
+              label: 'Mock',
+              tooltip: state.mock.running
+                  ? 'Mock server (running on port ${state.mock.port})'
+                  : 'Mock server',
+              help:
+                  'Serve a collection\'s saved response examples from a '
+                  'local address, to build against an API before it exists. '
+                  'A dot shows while it is running.',
+              badge: state.mock.running ? true : null,
+              onTap: () => showMockServer(context),
+            ),
           ),
           _RailItem(
             icon: Icons.cookie_outlined,
@@ -624,10 +982,21 @@ class _MobileLayout extends StatefulWidget {
 class _MobileLayoutState extends State<_MobileLayout> {
   int _section = 0;
 
+  /// Tabs whose current send was already answered with a switch to the
+  /// Response page, so going back to the request while it loads sticks.
+  final _sendShown = Expando<bool>('send shown');
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final tab = state.activeTab!;
+    // Send shows the Response page, where the answer arrives.
+    if (!tab.loading) {
+      _sendShown[tab] = null;
+    } else if (_sendShown[tab] != true) {
+      _sendShown[tab] = true;
+      _section = 1;
+    }
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final compactKeyboard =
         keyboardOpen && MediaQuery.sizeOf(context).height < 500;
@@ -718,13 +1087,13 @@ class _MobileLayoutState extends State<_MobileLayout> {
                 color: Palette.surface,
                 child: tab.request.kind != RequestKind.http
                     ? (_section == 0
-                          ? ProtocolEditor(key: ValueKey(tab.id), tab: tab)
+                          ? ProtocolEditor(key: _editorKey(tab), tab: tab)
                           : ProtocolMessages(
                               key: ValueKey('${tab.id}-log'),
                               tab: tab,
                             ))
                     : _section == 0
-                    ? RequestEditor(key: ValueKey(tab.id), tab: tab)
+                    ? RequestEditor(key: _editorKey(tab), tab: tab)
                     : _responseArea(state, tab),
               ),
             ),
@@ -848,7 +1217,8 @@ class _TabStrip extends StatelessWidget {
                                 size: 14,
                                 color: Palette.textDim,
                               ),
-                              onPressed: () => state.closeTab(i),
+                              onPressed: () =>
+                                  _closeTabAsking(context, state, i),
                             ),
                           ],
                         ),

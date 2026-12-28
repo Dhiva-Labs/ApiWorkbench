@@ -30,6 +30,7 @@ class RunOptions {
     this.timeoutRequestMs,
     this.bail = false,
     this.insecure = false,
+    this.noScripts = false,
     this.workingDir,
     this.insecureFileRead = false,
     this.openapi,
@@ -60,6 +61,11 @@ class RunOptions {
   final int? timeoutRequestMs;
   final bool bail;
   final bool insecure;
+
+  /// Leave out every pre-request and test script (`--no-scripts`). Without
+  /// it, a collection with scripts does not run when the script engine is
+  /// missing.
+  final bool noScripts;
 
   /// Folder that request body files are read from (null: the current
   /// directory). Relative file paths in the collection start here.
@@ -116,6 +122,40 @@ class DocsOptions {
   final String? title;
 }
 
+/// Everything `apiworkbench-cli mock` was asked to do.
+class MockOptions {
+  MockOptions({
+    required this.file,
+    this.collection,
+    this.environment,
+    this.globals,
+    this.envVars = const {},
+    this.port = 4010,
+    this.lan = false,
+    this.cors = true,
+    this.delayMs = 0,
+    this.quiet = false,
+  });
+
+  /// Workspace export, Postman collection, or OpenAPI/Swagger file.
+  final String file;
+  final String? collection;
+  final String? environment;
+  final String? globals;
+  final Map<String, String> envVars;
+
+  /// 0 lets the system choose a free port.
+  final int port;
+
+  /// Listen on every network interface instead of this machine only.
+  final bool lan;
+  final bool cors;
+  final int delayMs;
+
+  /// Do not print a line per request.
+  final bool quiet;
+}
+
 /// What the command line asked for, before any file is read.
 sealed class Command {
   const Command();
@@ -138,6 +178,11 @@ class Run extends Command {
 class Docs extends Command {
   const Docs(this.options);
   final DocsOptions options;
+}
+
+class Mock extends Command {
+  const Mock(this.options);
+  final MockOptions options;
 }
 
 ArgParser _runParser() => ArgParser(usageLineLength: 88)
@@ -219,6 +264,14 @@ ArgParser _runParser() => ArgParser(usageLineLength: 88)
     'insecure',
     negatable: false,
     help: 'Accept self-signed or invalid TLS certificates.',
+  )
+  ..addFlag(
+    'no-scripts',
+    negatable: false,
+    help:
+        'Do not run pre-request and test scripts: their tests are not '
+        'checked. Without this, a collection with scripts does not run when '
+        'the script engine cannot start.',
   )
   ..addSeparator('Files:')
   ..addOption(
@@ -347,11 +400,71 @@ ArgParser _docsParser() => ArgParser(usageLineLength: 88)
   )
   ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
+ArgParser _mockParser() => ArgParser(usageLineLength: 88)
+  ..addOption(
+    'port',
+    abbr: 'p',
+    valueHelp: 'number',
+    help: 'Port to listen on; 0 picks a free one.',
+    defaultsTo: '4010',
+  )
+  ..addFlag(
+    'lan',
+    negatable: false,
+    help:
+        'Listen on every network interface, so other devices can reach the '
+        'mock (default: this machine only). In a container this is needed '
+        'for a published port.',
+  )
+  ..addFlag(
+    'cors',
+    defaultsTo: true,
+    help: 'Answer browsers\' cross-origin checks, so web pages can call it.',
+  )
+  ..addOption(
+    'delay',
+    valueHelp: 'ms',
+    help: 'Wait this long before every answer.',
+    defaultsTo: '0',
+  )
+  ..addOption(
+    'collection',
+    valueHelp: 'name',
+    help: 'Which collection to mock when the file has several (name or id).',
+  )
+  ..addOption(
+    'environment',
+    abbr: 'e',
+    valueHelp: 'file',
+    help:
+        'Environment whose variables fill {{placeholders}} in paths and '
+        'examples (a file, or a name inside the input).',
+  )
+  ..addOption(
+    'globals',
+    abbr: 'g',
+    valueHelp: 'file',
+    help: 'Postman globals file (or a file with one environment).',
+  )
+  ..addMultiOption(
+    'env-var',
+    valueHelp: 'key=value',
+    help: 'Set a variable, over the file\'s. Repeatable.',
+  )
+  ..addFlag(
+    'quiet',
+    abbr: 'q',
+    negatable: false,
+    help: 'Do not print a line for each request.',
+  )
+  ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
+
 ArgParser _parser() => ArgParser(usageLineLength: 88)
   ..addFlag('version', negatable: false, help: 'Print the version.')
   ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.')
   ..addCommand('run', _runParser())
-  ..addCommand('docs', _docsParser());
+  ..addCommand('docs', _docsParser())
+  ..addCommand('mock', _mockParser());
 
 const _exitCodes = '''
 Exit codes:
@@ -363,17 +476,20 @@ Exit codes:
 String usageText() =>
     '''
 $cliName $cliVersion
-Run, document and report on ApiWorkbench and Postman collections and OpenAPI
-files from the command line.
+Run, document, mock and report on ApiWorkbench and Postman collections and
+OpenAPI files from the command line.
 
 Commands:
   run    Run a collection (or an OpenAPI file's example requests).
   docs   Write documentation for a collection or an OpenAPI file.
+  mock   Serve a collection's saved examples (or an OpenAPI file's
+         responses) as a local mock server.
 
 Run "$cliName <command> --help" for one command.
 
 ${runUsageText()}
-${docsUsageText()}''';
+${docsUsageText()}
+${mockUsageText()}''';
 
 /// The text of `run --help`.
 String runUsageText() {
@@ -396,6 +512,9 @@ Scripts:
   The pre-request and test scripts of the collection you run are run, with
   its script libraries for pm.require(). (The app asks before it first runs
   scripts from an imported collection; here you choose the file yourself.)
+  When the script engine cannot start (its native library or script files
+  are missing), a collection with scripts is not run and the exit code is 2,
+  so tests are never skipped unnoticed. --no-scripts runs it without them.
 
 OpenAPI contract:
   "Matches the OpenAPI spec" tests, and every response with --contract, are
@@ -455,6 +574,53 @@ Examples:
 ''';
 }
 
+/// The text of `mock --help`.
+String mockUsageText() {
+  final mock = _mockParser();
+  return '''
+Usage:
+  $cliName mock <file> [options]
+
+<file> is an ApiWorkbench workspace export, a Postman collection, or an
+OpenAPI 3 / Swagger 2 file (JSON or YAML). Every request with a saved
+response example becomes a route: its method and the path of its URL, where
+:name segments match anything. For an OpenAPI file each operation answers
+with the spec's example, or with a sample made from the response schema.
+The server runs until it is stopped (Ctrl+C).
+
+Options of "mock":
+${mock.usage}
+
+Choosing an answer:
+  A route with several examples answers with the one saved from a request
+  with the same query parameters, else with its first 2xx example. A request
+  can ask for another with a header:
+    x-mock-response-code: 404     the example with this status (a status
+                                  with no example is answered bare)
+    x-mock-response-name: Empty   the example with this name
+    x-mock-delay: 800             wait this many milliseconds first
+
+Placeholders in example bodies and headers:
+  {{\$path.id}}, {{\$query.page}}, {{\$header.x-trace}}, {{\$body}} and
+  {{\$body.user.name}} (a field of a JSON body) come from the request;
+  {{variable}} from the environment and collection; {{\$guid}},
+  {{\$timestamp}}, {{\$randomInt}} and the other dynamic variables are made
+  fresh for each answer.
+
+Exit codes:
+  0  the server was stopped
+  1  the input could not be read, it has nothing to serve, or the port
+     could not be opened
+  2  wrong arguments
+
+Examples:
+  $cliName mock shop.json
+  $cliName mock petstore.yaml --port 8080
+  $cliName mock workspace.json --collection "Shop API" -e staging.json
+  $cliName mock shop.json --lan --delay 300
+''';
+}
+
 /// Reads the command line. Throws [UsageError] for anything wrong.
 Command parseCommandLine(List<String> args) {
   final ArgResults top;
@@ -473,6 +639,7 @@ Command parseCommandLine(List<String> args) {
     throw UsageError('Missing command. Use: $cliName run <file>');
   }
   if (cmd.name == 'docs') return _parseDocs(cmd);
+  if (cmd.name == 'mock') return _parseMock(cmd);
   if (cmd['help'] == true) return ShowHelp(runUsageText());
 
   if (cmd.rest.isEmpty) {
@@ -539,6 +706,7 @@ Command parseCommandLine(List<String> args) {
       timeoutRequestMs: number('timeout-request', min: 1),
       bail: cmd['bail'] == true,
       insecure: cmd['insecure'] == true,
+      noScripts: cmd['no-scripts'] == true,
       workingDir: _workingDir(cmd['working-dir'] as String?),
       insecureFileRead: cmd['insecure-file-read'] == true,
       openapi: _openapi(cmd['openapi'] as String?),
@@ -576,6 +744,44 @@ Command _parseDocs(ArgResults cmd) {
       output: output,
       languages: _languages(cmd['languages'] as String?),
       title: cmd['title'] as String?,
+    ),
+  );
+}
+
+Command _parseMock(ArgResults cmd) {
+  if (cmd['help'] == true) return ShowHelp(mockUsageText());
+  if (cmd.rest.isEmpty) {
+    throw UsageError('Missing the file to mock. Use: $cliName mock <file>');
+  }
+  if (cmd.rest.length > 1) {
+    throw UsageError(
+      'Expected one file to mock, got ${cmd.rest.length}: '
+      '${cmd.rest.join(', ')}.',
+    );
+  }
+  int number(String name, int max) {
+    final raw = cmd[name] as String;
+    final n = int.tryParse(raw.trim());
+    if (n == null || n < 0 || n > max) {
+      throw UsageError(
+        '--$name needs a whole number from 0 to $max, got "$raw".',
+      );
+    }
+    return n;
+  }
+
+  return Mock(
+    MockOptions(
+      file: cmd.rest.single,
+      collection: cmd['collection'] as String?,
+      environment: cmd['environment'] as String?,
+      globals: cmd['globals'] as String?,
+      envVars: _pairs('env-var', cmd['env-var'] as List<String>),
+      port: number('port', 65535),
+      lan: cmd['lan'] == true,
+      cors: cmd['cors'] == true,
+      delayMs: number('delay', 60000),
+      quiet: cmd['quiet'] == true,
     ),
   );
 }

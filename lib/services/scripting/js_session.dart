@@ -113,6 +113,11 @@ const jsInlineStackSize = 256 << 10;
 /// Grace period for collecting tests and logs after a timeout.
 const _finishGraceMs = 2000;
 
+/// `pm.sendRequest` calls one script may have under way at once. A loop
+/// that fires requests without waiting for answers would otherwise open
+/// sockets until something breaks.
+const maxScriptRequestsInFlight = 32;
+
 /// Runs [job] on a fresh runtime and returns the sandbox's `finish()`
 /// result plus `error` (null when every script ran cleanly).
 ///
@@ -255,6 +260,20 @@ Future<void> _drive(
     for (final q in (poll['requests'] as List? ?? const [])) {
       final m = q as Map;
       final id = m['id'] as int;
+      if (inFlight.length >= maxScriptRequestsInFlight) {
+        // Answered at once with an error, which the script's callback or
+        // promise receives like a failed request.
+        arrived.add((
+          id,
+          {
+            'error':
+                'Too many pm.sendRequest calls at once: more than '
+                '$maxScriptRequestsInFlight are waiting for an answer. Wait '
+                'for some to finish before sending more.',
+          },
+        ));
+        continue;
+      }
       inFlight.add(id);
       host.send((m['request'] as Map).cast<String, Object?>()).then((res) {
         arrived.add((id, res));
@@ -277,6 +296,10 @@ Future<void> _drive(
     if (inFlight.isEmpty && timer == null) return;
     if (timer == 0) {
       call('__aw.fireTimers()');
+      // Let the event loop turn. A script that waits by re-arming a
+      // zero-delay timer (setTimeout(check, 0) until its request is back)
+      // would otherwise spin here, and the answer could never arrive.
+      await Future<void>.delayed(Duration.zero);
       continue;
     }
 

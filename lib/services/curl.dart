@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../models/models.dart';
 import 'codegen/codegen.dart' show SnippetField, shQuote;
+import 'codegen/literals.dart' show shMethod;
 import 'codegen/shell.dart' show curlFormOptions;
 
 /// Builds a cURL command from a request (after variable substitution is NOT
@@ -10,7 +11,7 @@ import 'codegen/shell.dart' show curlFormOptions;
 String toCurl(RequestModel r) {
   final b = StringBuffer('curl');
   final method = r.method.toUpperCase();
-  if (method != 'GET') b.write(' -X $method');
+  if (method != 'GET') b.write(' -X ${shMethod(method)}');
 
   var url = r.url.trim();
   final query = r.params
@@ -73,9 +74,24 @@ String toCurl(RequestModel r) {
   return b.toString();
 }
 
+/// curl options that take a value this import has no use for. The value is
+/// skipped with its option, so it is not taken for the URL.
+final _ignoredValueOptions = <String>{
+  ...'-o --output -m --max-time --connect-timeout -x --proxy -U --proxy-user '
+          '--noproxy --cacert --capath -E --cert --cert-type --key --key-type '
+          '--pass -w --write-out --retry --retry-delay --retry-max-time -c '
+          '--cookie-jar -T --upload-file --resolve --connect-to --max-redirs '
+          '--limit-rate -r --range -z --time-cond --interface -D --dump-header '
+          '--trace --trace-ascii --stderr -K --config --ciphers --tls-max '
+          '--unix-socket --proto --proxy-header --max-filesize --dns-servers'
+      .split(' '),
+};
+
 /// Parses a (reasonably standard) cURL command into a request.
 /// Supports -X/--request, -H/--header, -d/--data/--data-raw, -u/--user,
-/// and the bare URL. Returns null if no URL is found.
+/// -b/--cookie, -A/--user-agent, -e/--referer and the bare URL, with
+/// bodies quoted the way browsers copy them (`$'...'`). Returns null if no
+/// URL is found.
 RequestModel? fromCurl(String input) {
   final tokens = _tokenize(input.trim());
   if (tokens.isEmpty || tokens.first != 'curl') return null;
@@ -130,6 +146,19 @@ RequestModel? fromCurl(String input) {
           r.basicUser = idx >= 0 ? u.substring(0, idx) : u;
           r.basicPassword = idx >= 0 ? u.substring(idx + 1) : '';
         }
+      case '-b' || '--cookie':
+        final c = next();
+        // With "=" these are the cookies themselves; otherwise it names a
+        // file to read them from, which an import has no use for.
+        if (c != null && c.contains('=')) {
+          r.headers.add(KV(key: 'Cookie', value: c));
+        }
+      case '-A' || '--user-agent':
+        final a = next();
+        if (a != null) r.headers.add(KV(key: 'User-Agent', value: a));
+      case '-e' || '--referer':
+        final e = next();
+        if (e != null) r.headers.add(KV(key: 'Referer', value: e));
       case '-F' || '--form':
         next(); // multipart not supported yet; skip the value
       case '--url':
@@ -143,7 +172,11 @@ RequestModel? fromCurl(String input) {
           '--compressed':
         break; // flags without values we can ignore
       default:
-        if (!t.startsWith('-') && r.url.isEmpty) r.url = t;
+        if (_ignoredValueOptions.contains(t)) {
+          next();
+        } else if (!t.startsWith('-') && r.url.isEmpty) {
+          r.url = t;
+        }
     }
   }
 
@@ -180,8 +213,8 @@ RequestModel? fromCurl(String input) {
   return r;
 }
 
-/// Shell-style tokenizer handling single quotes, double quotes and
-/// backslash-newline continuations.
+/// Shell-style tokenizer handling single quotes, double quotes, `$'...'`
+/// words and backslash-newline continuations.
 List<String> _tokenize(String s) {
   final out = <String>[];
   final cur = StringBuffer();
@@ -202,6 +235,11 @@ List<String> _tokenize(String s) {
       } else {
         cur.write(c);
       }
+    } else if (c == r'$' && i + 1 < s.length && s[i + 1] == "'") {
+      // $'...': unlike plain single quotes, backslash escapes apply
+      // inside. Browsers copy a body that way when it has quotes in it.
+      i = _ansiCQuoted(s, i + 2, cur);
+      hasToken = true;
     } else if (c == "'") {
       inSingle = true;
       hasToken = true;
@@ -230,4 +268,59 @@ List<String> _tokenize(String s) {
   }
   if (hasToken || cur.isNotEmpty) out.add(cur.toString());
   return out;
+}
+
+/// Reads the inside of a `$'...'` word starting at [start] into [out],
+/// with the shell's backslash escapes applied, and returns the index of
+/// its closing quote.
+int _ansiCQuoted(String s, int start, StringBuffer out) {
+  const simple = {
+    'n': 0x0A,
+    'r': 0x0D,
+    't': 0x09,
+    'a': 0x07,
+    'b': 0x08,
+    'e': 0x1B,
+    'E': 0x1B,
+    'f': 0x0C,
+    'v': 0x0B,
+  };
+  bool isHex(int c) =>
+      (c >= 0x30 && c <= 0x39) || ((c | 0x20) >= 0x61 && (c | 0x20) <= 0x66);
+  var i = start;
+  for (; i < s.length && s[i] != "'"; i++) {
+    if (s[i] != r'\' || i + 1 >= s.length) {
+      out.write(s[i]);
+      continue;
+    }
+    final e = s[++i];
+    final code = simple[e];
+    if (code != null) {
+      out.writeCharCode(code);
+      continue;
+    }
+    // \xHH, \uHHHH and \UHHHHHHHH name a character by its number.
+    final digits = switch (e) {
+      'x' => 2,
+      'u' => 4,
+      'U' => 8,
+      _ => 0,
+    };
+    var end = i + 1;
+    while (end < s.length && end <= i + digits && isHex(s.codeUnitAt(end))) {
+      end++;
+    }
+    final value = end == i + 1
+        ? null
+        : int.parse(s.substring(i + 1, end), radix: 16);
+    if (value != null && value <= 0x10FFFF) {
+      out.writeCharCode(value);
+      i = end - 1;
+    } else {
+      // \\, \' and \" stand for the character itself, and so does
+      // anything else the shell would leave alone.
+      out.write(e);
+    }
+  }
+  return i;
 }

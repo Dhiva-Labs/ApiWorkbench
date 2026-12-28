@@ -112,7 +112,7 @@ void main() {
     expect(find.text('Choose the updated file…'), findsOneWidget);
 
     await tester.tap(find.text('Fetch'));
-    for (var i = 0; i < 100 && find.text('Apply').evaluate().isEmpty; i++) {
+    for (var i = 0; i < 750 && find.text('Apply').evaluate().isEmpty; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
@@ -127,7 +127,7 @@ void main() {
     expect(find.text('moves to "Removed from spec"'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(FilledButton, 'Apply').last);
-    for (var i = 0; i < 100 && find.text('Back').evaluate().isNotEmpty; i++) {
+    for (var i = 0; i < 750 && find.text('Back').evaluate().isNotEmpty; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );

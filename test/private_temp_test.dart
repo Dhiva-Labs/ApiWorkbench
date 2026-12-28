@@ -34,7 +34,9 @@ void main() {
         IOOverrides.runZoned(body, getSystemTempDirectory: () => sandbox);
 
     Future<LoadTestService> startRun() async {
-      final svc = LoadTestService(AppSettings());
+      // On the main thread: the sandbox below replaces the temp folder for
+      // this thread only, and a background thread would not see it.
+      final svc = LoadTestService(AppSettings(), background: false);
       await svc.start(
         plan: [LoadStep(RequestModel(url: '$base/ok'))],
         config: LoadTestConfig(virtualUsers: 1, iterations: 1),

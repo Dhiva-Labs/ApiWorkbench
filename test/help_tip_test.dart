@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:api_workbench/ui/help_tip.dart';
 
@@ -41,5 +42,56 @@ void main() {
     hoverHelpEnabled.value = true;
     await tester.pump();
     expect(find.byIcon(Icons.help_outline), findsOneWidget);
+  });
+
+  testWidgets('icon buttons keep their name when hover help is off', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    hoverHelpEnabled.value = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              HelpHover(
+                'Remove every message from the log.',
+                title: 'Clear the log',
+                child: IconButton(
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  onPressed: () {},
+                ),
+              ),
+              // A button that names itself is not named twice.
+              HelpHover(
+                'Put the collection back to this version.',
+                title: 'Restore',
+                child: IconButton(
+                  tooltip: 'Restore',
+                  icon: const Icon(Icons.restore),
+                  onPressed: () {},
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    // A plain tooltip each...
+    expect(find.byTooltip('Clear the log'), findsOneWidget);
+    expect(find.byTooltip('Restore'), findsOneWidget);
+    // ...which is also what a screen reader is given, once per button.
+    final spoken = <String>[];
+    void collect(SemanticsNode node) {
+      if (node.tooltip.isNotEmpty) spoken.add(node.tooltip);
+      node.visitChildren((child) {
+        collect(child);
+        return true;
+      });
+    }
+
+    collect(tester.getSemantics(find.byType(Scaffold)));
+    expect(spoken, ['Clear the log', 'Restore']);
+    handle.dispose();
   });
 }

@@ -25,6 +25,7 @@ class FakeHttp extends HttpService {
     void Function()? onAuthUpdated,
     bool record = true,
     String source = 'editor',
+    bool Function()? isCancelled,
   }) async {
     if (pending != null) return pending!.future;
     count++;
@@ -146,6 +147,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.textContaining('Preview limited'), findsWidgets);
+      // Off screen on a phone until the tab bar is scrolled to it.
+      await tester.ensureVisible(find.text('Headers (1)'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Headers (1)'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

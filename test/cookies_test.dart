@@ -716,6 +716,25 @@ void main() {
       expect(jar.count, 2);
     });
 
+    test('a write that failed is made again by the next flush', () async {
+      final store = _CountingStore(fail: true);
+      final jar = PersistentCookieJar(store)
+        ..saveDelay = const Duration(hours: 1);
+      jar.saveFromResponse(Uri.parse('http://x.test/'), ['a=1']);
+      await jar.flush();
+      expect(store.writes, 0);
+
+      // The disk has room again; nothing in the jar changed meanwhile.
+      store.fail = false;
+      await jar.flush();
+      expect(store.writes, 1);
+      expect((store.last as Map)['cookies'], hasLength(1));
+
+      // Once saved, a flush with nothing new writes nothing.
+      await jar.flush();
+      expect(store.writes, 1);
+    });
+
     test('a corrupt or foreign cookies.json is tolerated', () async {
       final base = Directory('${dir.path}/apiworkbench')..createSync();
       File('${base.path}/cookies.json').writeAsStringSync('{not json');
@@ -894,7 +913,7 @@ void main() {
 class _CountingStore implements JsonStore {
   _CountingStore({this.slow = false, this.fail = false});
   final bool slow;
-  final bool fail;
+  bool fail;
   int writes = 0;
   int _running = 0;
   int maxConcurrent = 0;

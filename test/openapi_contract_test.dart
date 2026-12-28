@@ -846,6 +846,23 @@ void main() {
       );
     });
 
+    test('a reference with an escape that is not UTF-8 is unresolved, not '
+        'a crash', () {
+      final c = doc({}, {r'$ref': '#/components/schemas/%ff'});
+      expect(check(c, {}), [
+        'body: the schema reference #/components/schemas/%ff could not be '
+            'resolved',
+      ]);
+      // A schema that really has such a name is found by it.
+      final named = doc(
+        {
+          '%ff': {'type': 'integer'},
+        },
+        {r'$ref': '#/components/schemas/%ff'},
+      );
+      expect(check(named, 'x'), ['body: expected integer, got string']);
+    });
+
     test('a pattern that is not a regular expression', () {
       final c = doc({}, {'type': 'string', 'pattern': '(['});
       expect(check(c, 'x'), [
@@ -865,7 +882,142 @@ void main() {
         },
         {r'$ref': '#/components/schemas/A'},
       );
-      expect(check(c, {}), ['body: nested too deeply to check']);
+      expect(check(c, {}), [
+        'body: the schema refers back to itself without reading any more of '
+            'the value (a reference cycle), so it cannot be checked',
+      ]);
+    });
+
+    test('a cycle through oneOf ends at once and is reported as the '
+        "document's mistake", () {
+      // Pet is "one of: Cat" and Cat is "all of: Pet and ...": neither
+      // ever looks at the value.
+      final c = doc(
+        {
+          'Pet': {
+            'oneOf': [
+              {r'$ref': '#/components/schemas/Cat'},
+            ],
+          },
+          'Cat': {
+            'allOf': [
+              {r'$ref': '#/components/schemas/Pet'},
+              {'type': 'object'},
+            ],
+          },
+        },
+        {r'$ref': '#/components/schemas/Pet'},
+      );
+      final watch = Stopwatch()..start();
+      final r = c.validateResponse(
+        method: 'GET',
+        url: '/x',
+        status: 200,
+        headers: json,
+        body: '{"name": "Tom"}',
+      );
+      watch.stop();
+      expect(lines(r), [
+        'body: the schema refers back to itself without reading any more of '
+            'the value (a reference cycle), so it cannot be checked',
+        'body: does not match any of the 1 oneOf alternatives',
+      ]);
+      expect(r.violations.first.kind, ContractViolationKind.specError);
+      // It used to take about 2^200 steps; this is generous for any machine.
+      expect(watch.elapsedMilliseconds, lessThan(5000));
+    });
+
+    test('a discriminator mapping that names its own schema ends too', () {
+      final c = doc(
+        {
+          'Pet': {
+            'oneOf': [
+              {r'$ref': '#/components/schemas/Dog'},
+            ],
+            'discriminator': {
+              'propertyName': 'kind',
+              'mapping': {'pet': '#/components/schemas/Pet'},
+            },
+          },
+          'Dog': {'type': 'object'},
+        },
+        {r'$ref': '#/components/schemas/Pet'},
+      );
+      expect(check(c, {'kind': 'pet'}).single, contains('a reference cycle'));
+    });
+
+    test('a schema that comes back to itself on another part of the value '
+        'is not a cycle', () {
+      final c = doc(
+        {
+          'Tree': {
+            'oneOf': [
+              {'type': 'integer'},
+              {
+                'type': 'array',
+                'items': {r'$ref': '#/components/schemas/Tree'},
+              },
+            ],
+          },
+        },
+        {r'$ref': '#/components/schemas/Tree'},
+      );
+      // The same number, and equal lists, at several places.
+      expect(
+        check(c, [
+          5,
+          [5, 5],
+          [5, 5],
+          [
+            [5],
+            [5],
+          ],
+          5,
+        ]),
+        isEmpty,
+      );
+      expect(check(c, [5, []]), isEmpty);
+      expect(check(c, [5, 'five']), [
+        'body[1]: does not match any of the 2 oneOf alternatives',
+      ]);
+    });
+
+    test('a mistake deep inside nested oneOf is found without checking '
+        'every level twice', () {
+      final c = doc(
+        {
+          'Node': {
+            'oneOf': [
+              {'type': 'integer'},
+              {
+                'type': 'object',
+                'required': ['child'],
+                'properties': {
+                  'child': {r'$ref': '#/components/schemas/Node'},
+                },
+              },
+            ],
+          },
+        },
+        {r'$ref': '#/components/schemas/Node'},
+      );
+      Object? nested(Object? leaf, int depth) {
+        var v = leaf;
+        for (var i = 0; i < depth; i++) {
+          v = {'child': v};
+        }
+        return v;
+      }
+
+      expect(check(c, nested(7, 40)), isEmpty);
+      // 40 levels took 2^40 checks before: hours. Now it is a moment.
+      final watch = Stopwatch()..start();
+      final got = check(c, nested('not a number', 40));
+      watch.stop();
+      expect(got, [
+        'body${'.child' * 40}: does not match any of the 2 oneOf alternatives',
+      ]);
+      expect(watch.elapsedMilliseconds, lessThan(5000));
     });
 
     test('very deep data does not overflow the stack', () {
