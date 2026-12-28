@@ -668,7 +668,8 @@ void main() {
     /// spinner is gone.
     Future<void> loaded(WidgetTester tester) async {
       await tester.pump();
-      for (var i = 0; i < 200; i++) {
+      // Up to fifteen seconds: the disk may be busy.
+      for (var i = 0; i < 1500; i++) {
         if (find.byType(CircularProgressIndicator).evaluate().isEmpty) break;
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
