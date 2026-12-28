@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
 import '../services/assertions.dart' show wantsContract;
@@ -202,15 +201,29 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       // One file that cannot be read must not leave the app on its spinner
       // for good: say so instead, and let the user try again.
-      try {
-        final support = await getApplicationSupportDirectory();
-        dataFolder = '${support.path}/apiworkbench'; // as in Storage
-      } catch (_) {}
+      await _findDataFolder();
       if (_disposed) return;
       loadError = '$e';
       notifyListeners();
     }
   }
+
+  Future<void> _findDataFolder() async {
+    try {
+      dataFolder = await _storage.folderPath();
+    } catch (_) {
+      // The message then goes without the folder.
+    }
+  }
+
+  /// Data files that were set aside at start because they could not be
+  /// read, by the names they have now in [dataFolder]. The app started
+  /// without what they hold; the home screen says so once.
+  List<String> get setAsideFiles => _storage.setAsideFiles;
+
+  /// Why the newest save did not reach the disk, or null while saving
+  /// works. The home screen shows it for as long as it lasts.
+  ValueListenable<String?> get saveError => _storage.saveError;
 
   /// Reads the data folder again after a failed load (see [loadError]).
   Future<void> retryLoad() async {
@@ -236,6 +249,8 @@ class AppState extends ChangeNotifier {
     hoverHelpEnabled.value = settings.hoverHelp;
     if (_disposed) return;
     http.configure(settings);
+    if (_storage.setAsideFiles.isNotEmpty) await _findDataFolder();
+    if (_disposed) return;
     if (tabs.isEmpty) newTab();
     loaded = true;
     notifyListeners();

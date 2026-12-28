@@ -311,20 +311,19 @@ void main() {
   ) async {
     _size(tester, _desktop);
     late Directory dir;
-    late File file;
+    late _FailingStorage storage;
     late AppState state;
     await tester.runAsync(() async {
       dir = await Directory.systemTemp.createTemp('aw_load_failed');
-      file = File('${dir.path}/apiworkbench/collections.json');
-      await file.create(recursive: true);
-      await file.writeAsString('[1]'); // not a list of collections
-      state = AppState(storage: Storage(overrideDir: dir));
+      // Damaged files are set aside by Storage; this is a folder that
+      // cannot be read at all.
+      storage = _FailingStorage(overrideDir: dir);
+      state = AppState(storage: storage);
       for (var i = 0; i < 500 && state.loadError == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
     });
     expect(state.loaded, isFalse);
-    state.dataFolder = '${dir.path}/apiworkbench';
     await _pumpHome(tester, state);
 
     expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -332,7 +331,7 @@ void main() {
     expect(find.textContaining('were not changed'), findsOneWidget);
     expect(find.text('${dir.path}/apiworkbench'), findsOneWidget);
 
-    await tester.runAsync(() => file.writeAsString('[]'));
+    storage.fail = false;
     await tester.tap(find.text('Retry'));
     for (var i = 0; i < 200 && !state.loaded; i++) {
       await tester.runAsync(
@@ -455,4 +454,17 @@ void main() {
     expect(h.state.tabs, hasLength(2));
     await h.tearDown(tester);
   });
+}
+
+/// A data folder that cannot be read until [fail] is cleared.
+class _FailingStorage extends Storage {
+  _FailingStorage({super.overrideDir});
+
+  bool fail = true;
+
+  @override
+  Future<List<CollectionModel>> loadCollections() async {
+    if (fail) throw const FileSystemException('Permission denied');
+    return super.loadCollections();
+  }
 }

@@ -262,34 +262,37 @@ void main() {
     expect(replacement.requests.last.url, 'https://typed.test');
   });
 
-  test(
-    'a data file that cannot be read is reported, then read again',
-    () async {
-      // Well-formed JSON of the wrong shape: an entry that is not a collection.
-      final file = File('${tmp.path}/apiworkbench/collections.json');
-      await file.create(recursive: true);
-      await file.writeAsString('[1]');
+  test('a load that fails is reported, then tried again', () async {
+    // Damaged files are set aside by Storage and never get here; this is
+    // for whatever else stops the load (a folder that cannot be read).
+    final storage = _FailingStorage(overrideDir: tmp);
+    storages.add(storage);
+    final state = AppState(storage: storage);
+    states.add(state);
+    for (var i = 0; i < 500 && state.loadError == null && !state.loaded; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(state.loaded, isFalse);
+    expect(state.loadError, contains('Permission denied'));
+    expect(state.dataFolder, '${tmp.path}/apiworkbench');
 
-      final storage = Storage(overrideDir: tmp);
-      storages.add(storage);
-      final state = AppState(storage: storage);
-      states.add(state);
-      for (
-        var i = 0;
-        i < 500 && state.loadError == null && !state.loaded;
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect(state.loaded, isFalse);
-      expect(state.loadError, isNotNull);
-      expect(await file.readAsString(), '[1]'); // left as it was
+    storage.fail = false;
+    await state.retryLoad();
+    expect(state.loadError, isNull);
+    expect(state.loaded, isTrue);
+    expect(state.tabs, hasLength(1));
+  });
+}
 
-      await file.writeAsString('[]');
-      await state.retryLoad();
-      expect(state.loadError, isNull);
-      expect(state.loaded, isTrue);
-      expect(state.tabs, hasLength(1));
-    },
-  );
+/// A data folder that cannot be read until [fail] is cleared.
+class _FailingStorage extends Storage {
+  _FailingStorage({super.overrideDir});
+
+  bool fail = true;
+
+  @override
+  Future<List<CollectionModel>> loadCollections() async {
+    if (fail) throw const FileSystemException('Permission denied');
+    return super.loadCollections();
+  }
 }

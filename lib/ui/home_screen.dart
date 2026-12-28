@@ -169,6 +169,18 @@ class HomeScreen extends StatelessWidget {
       LogicalKeyboardKey.keyF: () => responseFindRequests.value++,
     };
     final mac = Theme.of(context).platform == TargetPlatform.macOS;
+    return _StorageNotices(
+      state: state,
+      child: _shell(context, state, shortcuts, mac),
+    );
+  }
+
+  Widget _shell(
+    BuildContext context,
+    AppState state,
+    Map<LogicalKeyboardKey, VoidCallback> shortcuts,
+    bool mac,
+  ) {
     return PopScope(
       // Android's Back button would leave the app; with unsaved tabs it
       // asks first.
@@ -197,6 +209,141 @@ class HomeScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Tells the user about two things the storage cannot fix by itself: data
+/// files it set aside at start (once, in a dialog that names them), and
+/// saves that are failing (a banner, for as long as they fail).
+class _StorageNotices extends StatefulWidget {
+  const _StorageNotices({required this.state, required this.child});
+
+  final AppState state;
+  final Widget child;
+
+  @override
+  State<_StorageNotices> createState() => _StorageNoticesState();
+}
+
+class _StorageNoticesState extends State<_StorageNotices> {
+  bool _bannerShown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.state.saveError.addListener(_saveErrorChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _saveErrorChanged();
+      if (widget.state.setAsideFiles.isNotEmpty) _tellSetAside();
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.state.saveError.removeListener(_saveErrorChanged);
+    super.dispose();
+  }
+
+  void _saveErrorChanged() {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    final error = widget.state.saveError.value;
+    if (_bannerShown) {
+      messenger.hideCurrentMaterialBanner();
+      _bannerShown = false;
+    }
+    if (error == null) return;
+    _bannerShown = true;
+    messenger.showMaterialBanner(
+      MaterialBanner(
+        backgroundColor: Palette.delete.withValues(alpha: 0.12),
+        leading: Icon(Icons.save_outlined, color: Palette.delete),
+        content: Text(
+          'Your changes are not being saved. $error. Free some disk space '
+          'or check the data folder; saving is tried again with your next '
+          'change.',
+          style: TextStyle(fontSize: 12.5, color: Palette.text),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              messenger.hideCurrentMaterialBanner();
+              _bannerShown = false;
+            },
+            child: const Text('Hide'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _tellSetAside() async {
+    final files = List.of(widget.state.setAsideFiles);
+    final folder = widget.state.dataFolder;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Some saved data could not be read'),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'ApiWorkbench started without what these files hold, '
+                'because they were damaged or not in the form it expects. '
+                'Nothing was deleted: each file was kept under a new name.',
+                style: TextStyle(height: 1.45),
+              ),
+              const SizedBox(height: 10),
+              for (final f in files)
+                SelectableText(
+                  f,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12.5,
+                  ),
+                ),
+              if (folder != null) ...[
+                const SizedBox(height: 10),
+                const Text('They are in this folder:'),
+                SelectableText(
+                  folder,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12.5,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Text(
+                'To try a file again, close ApiWorkbench, repair the file '
+                'and give it back its name without the ".damaged-…" ending.',
+                style: TextStyle(color: Palette.textDim, height: 1.45),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          if (folder != null)
+            TextButton(
+              onPressed: () => Clipboard.setData(ClipboardData(text: folder)),
+              child: const Text('Copy folder path'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Shown instead of the app when the saved data could not be read at

@@ -86,6 +86,9 @@ class Storage implements JsonStoreWithDelete {
     return _dir ??= dir;
   }
 
+  /// The data folder's path, for messages that name it.
+  Future<String> folderPath() async => (await _base()).path;
+
   /// Owner-only access to the data folder and its files, including those
   /// an older version created with the default umask.
   static void _restrict(Directory dir) {
