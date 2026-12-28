@@ -467,6 +467,13 @@ class FolderMeta {
   );
 }
 
+final _httpToken = RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$");
+
+/// Whether [method] can be an HTTP method on the wire: a token as HTTP
+/// defines it (letters, digits and a few signs; no space, quote, bracket,
+/// `;` or control character). An imported file can hold anything.
+bool isHttpMethodToken(String method) => _httpToken.hasMatch(method);
+
 // QUERY is the IETF "safe method with body" (draft-ietf-httpbis-safe-method-w-body):
 // GET-like semantics, but the query lives in the request body.
 const httpMethods = [

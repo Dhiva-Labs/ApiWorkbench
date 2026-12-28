@@ -89,15 +89,10 @@ class _ScriptsTabState extends State<ScriptsTab> {
     ];
     // Short panes (a phone with the keyboard up) scroll, with the editor at
     // a usable height, instead of squeezing it to nothing.
-    return LayoutBuilder(
-      builder: (context, box) => box.maxHeight >= 300
-          ? _content(engine, enabled, snippets)
-          : SingleChildScrollView(
-              child: SizedBox(
-                height: 300,
-                child: _content(engine, enabled, snippets),
-              ),
-            ),
+    return ShortPaneScroll(
+      minHeight: 300,
+      height: 300,
+      child: _content(engine, enabled, snippets),
     );
   }
 

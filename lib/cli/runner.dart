@@ -44,7 +44,9 @@ class CliRunner {
     this.secrets = const {},
     this.contract,
     this.checkContract = false,
-  }) : _redactor = Redactor(secrets: secrets);
+    this.stepLimit = maxStepsPerPass,
+  }) : _redactor = Redactor(secrets: secrets),
+       _secretsSeen = {...secrets};
 
   final HttpService http;
   final ScriptEngine? engine;
@@ -55,12 +57,18 @@ class CliRunner {
   final ContractSpec? contract;
   final bool checkContract;
 
-  /// Values of secret variables, masked in everything the run reports.
+  /// Values of secret variables when the run starts, masked in everything
+  /// the run reports. Values they get during the run are added as they
+  /// appear (see [_learnSecrets]).
   final Set<String> secrets;
-  final Redactor _redactor;
+  Redactor _redactor;
+  final Set<String> _secretsSeen;
 
-  /// Jumps allowed per pass, so a setNextRequest loop cannot run forever.
+  /// Requests allowed per pass, so a setNextRequest loop cannot run forever.
   static const maxStepsPerPass = 10000;
+
+  /// The limit this runner uses ([maxStepsPerPass] unless a test lowers it).
+  final int stepLimit;
   static const _tabId = 'cli-run';
 
   Future<RunReport> run(
@@ -96,7 +104,7 @@ class CliRunner {
 
       var index = 0;
       var jumps = 0;
-      while (index < requests.length && jumps++ < maxStepsPerPass) {
+      while (index < requests.length && jumps++ < stepLimit) {
         final req = requests[index];
         final vars = scopes.resolve();
         final fallbackUrl = substituteVars(req.url, vars);
@@ -106,9 +114,7 @@ class CliRunner {
         if (limit != null) {
           timer = Timer(limit, () {
             timedOut = true;
-            http.cancel(_tabId);
-            http.cancel('$_tabId-script');
-            executor.cancelFlow(_tabId, _timedOut(limit));
+            executor.cancel(_tabId, _timedOut(limit));
           });
         }
         final ExecResult exec;
@@ -130,6 +136,9 @@ class CliRunner {
         } finally {
           timer?.cancel();
         }
+        // A script or a capture may just have given a secret variable a new
+        // value (a token from a login, say), which this step already shows.
+        _learnSecrets(input);
         final step = _step(
           req,
           exec,
@@ -152,6 +161,23 @@ class CliRunner {
         }
         index = _nextIndex(requests, index, exec.next);
       }
+      if (index < requests.length) {
+        // The limit ended the pass, not the end of the list: a
+        // setNextRequest loop (polling for a state that never came, say)
+        // that would otherwise look like a finished, passing run.
+        final next = requests[index];
+        final step = _loopStopped(
+          next,
+          iteration,
+          substituteVars(next.url, scopes.resolve()),
+        );
+        steps.add(step);
+        onStep?.call(step);
+        if (settings.bail) {
+          bailed = true;
+          break passes;
+        }
+      }
     }
     clock.stop();
     return RunReport(
@@ -166,6 +192,40 @@ class CliRunner {
       warnings: warnings,
     );
   }
+
+  /// Adds the values the secret variables hold now to what the reports
+  /// mask. Values are never dropped: one that was replaced can still be in
+  /// a later response.
+  void _learnSecrets(LoadedRun input) {
+    final now = secretValues([
+      input.globals,
+      input.collection.variables,
+      ?input.environment,
+    ]);
+    if (_secretsSeen.containsAll(now)) return;
+    _secretsSeen.addAll(now);
+    _redactor = Redactor(secrets: _secretsSeen);
+  }
+
+  /// The failed step that stands for a pass cut short by [stepLimit]: [next]
+  /// is the request that was due when the limit was reached.
+  StepResult _loopStopped(RequestModel next, int iteration, String url) =>
+      StepResult(
+        iteration: iteration,
+        id: next.id,
+        name: next.name,
+        folder: next.folder,
+        method: next.kind == RequestKind.http
+            ? next.method.toUpperCase()
+            : next.kind.badge,
+        url: _redactor.url(url),
+        at: DateTime.now(),
+        error:
+            'Stopped this iteration after $stepLimit requests, the most one '
+            'iteration may send, before the end of the collection. A '
+            'setNextRequest loop that never ends does this. This request '
+            'and the ones after it were not sent.',
+      );
 
   /// Everything a report shows passes through [mask]: secret variable values
   /// (also URL-encoded), credential query parameters, and credential headers

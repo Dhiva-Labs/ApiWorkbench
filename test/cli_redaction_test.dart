@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:api_workbench/cli/cli.dart';
 import 'package:api_workbench/models/models.dart';
+import 'package:api_workbench/services/scripting/script_engine.dart';
+import 'package:api_workbench/services/var_scopes.dart';
 import 'package:api_workbench/services/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -12,6 +14,23 @@ const _secretVar = 'pa ss/w+rd&=1';
 const _cookie = 'session-cookie-424242';
 const _literalToken = 'literal-access-token-99';
 const _apiKeyValue = 'key-value-from-helper-31337';
+const _loginToken = 'token-issued-by-login-777';
+const _scriptToken = 'token-set-by-a-script-888';
+
+/// A script engine that answers from a function.
+class _FakeEngine implements ScriptEngine {
+  _FakeEngine(this.onRun);
+  final ScriptOutcome Function(ScriptContext) onRun;
+
+  @override
+  Future<ScriptOutcome> run(
+    List<ScriptSource> scripts,
+    ScriptContext ctx,
+  ) async => onRun(ctx);
+
+  @override
+  void dispose() {}
+}
 
 /// The ways the secret can show up in a report.
 final _secretForms = [
@@ -37,7 +56,13 @@ void main() {
         ..add('x-api-key', 'echoed-key-1234')
         ..add('location-hint', 'https://x.test/cb?token=hdr-token-5');
       // Echoes the URL it was called with, like many debugging endpoints.
-      res.write(jsonEncode({'url': req.requestedUri.toString(), 'ok': true}));
+      res.write(
+        jsonEncode({
+          'url': req.requestedUri.toString(),
+          'ok': true,
+          if (req.uri.path == '/login') 'token': _loginToken,
+        }),
+      );
       await res.close();
     });
   });
@@ -82,11 +107,19 @@ void main() {
     ],
   );
 
-  Future<({int code, String out, Map<String, String> files})> run() async {
+  Future<({int code, String out, Map<String, String> files})> run({
+    CollectionModel? requests,
+    EnvironmentModel? environment,
+    ScriptEngine? engine,
+  }) async {
     // The run file carries the credentials the reports must mask.
     final ws = file(
       'ws.json',
-      buildWorkspaceJson([collection()], [env()], includeSecrets: true),
+      buildWorkspaceJson(
+        [requests ?? collection()],
+        [environment ?? env()],
+        includeSecrets: true,
+      ),
     );
     final paths = {
       'json': '${dir.path}/r.json',
@@ -112,7 +145,7 @@ void main() {
       ],
       out: out,
       err: StringBuffer(),
-      engineFactory: () => null,
+      engineFactory: () => engine,
       env: const {},
       isTerminal: false,
     );
@@ -175,5 +208,86 @@ void main() {
     expect(bodies[0], contains('pw=••••••&page=1'));
     expect(bodies[1], contains('access_token=••••••&page=2'));
     expect(bodies[2], contains('k=••••••'));
+  });
+
+  /// A secret variable that is empty until the run fills it.
+  EnvironmentModel emptyToken() => EnvironmentModel(
+    name: 'Env',
+    variables: [
+      KV(key: 'base', value: base),
+      KV(key: 'token', value: '', secret: true),
+    ],
+  );
+
+  test(
+    'a secret variable filled by a capture is masked from then on',
+    () async {
+      final r = await run(
+        requests: CollectionModel(
+          name: 'Login first',
+          requests: [
+            RequestModel(
+              name: 'Login',
+              url: '{{base}}/login',
+              captures: {'token': 'body.token'},
+            ),
+            RequestModel(name: 'Use it', url: '{{base}}/me?t={{token}}&page=1'),
+          ],
+        ),
+        environment: emptyToken(),
+      );
+      expect(r.code, 0);
+      for (final MapEntry(key: where, value: text) in r.files.entries) {
+        expect(
+          text,
+          isNot(contains(_loginToken)),
+          reason: '$where shows the token the login returned',
+        );
+      }
+      final json = jsonDecode(r.files['json']!) as Map<String, dynamic>;
+      final steps = (json['executions'] as List).cast<Map>();
+      // The login's own response, and the request that sent the token on.
+      expect(
+        (steps[0]['response'] as Map)['body'],
+        contains('"token":"••••••"'),
+      );
+      expect((steps[1]['request'] as Map)['url'], '$base/me?t=••••••&page=1');
+      expect(
+        (steps[1]['response'] as Map)['body'],
+        contains('t=••••••&page=1'),
+      );
+    },
+  );
+
+  test('a secret variable set by a script is masked from then on', () async {
+    final engine = _FakeEngine((ctx) {
+      if (ctx.phase == ScriptPhase.preRequest) {
+        ctx.scopes.set(VarScope.environment, 'token', _scriptToken);
+      }
+      return ScriptOutcome();
+    });
+    final r = await run(
+      requests: CollectionModel(
+        name: 'Scripted token',
+        requests: [
+          RequestModel(
+            name: 'Use it',
+            url: '{{base}}/me?t={{token}}&page=1',
+            preRequestScript: 'sets the token',
+          ),
+        ],
+      ),
+      environment: emptyToken(),
+      engine: engine,
+    );
+    expect(r.code, 0);
+    for (final MapEntry(key: where, value: text) in r.files.entries) {
+      expect(
+        text,
+        isNot(contains(_scriptToken)),
+        reason: '$where shows the token the script set',
+      );
+    }
+    expect(r.files['json'], contains('/me?t=••••••&page=1'));
   });
 }

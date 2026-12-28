@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -41,6 +42,22 @@ class FakeEngine implements ScriptEngine {
   void dispose() {}
 }
 
+/// An engine whose scripts can wait, for tests that cancel mid-script.
+class AsyncEngine implements ScriptEngine {
+  AsyncEngine(this.onRun);
+  final Future<ScriptOutcome> Function(ScriptContext) onRun;
+  final phases = <ScriptPhase>[];
+
+  @override
+  Future<ScriptOutcome> run(List<ScriptSource> scripts, ScriptContext ctx) {
+    phases.add(ctx.phase);
+    return onRun(ctx);
+  }
+
+  @override
+  void dispose() {}
+}
+
 void main() {
   late HttpServer server;
   late HttpServer other;
@@ -48,8 +65,20 @@ void main() {
   late String otherBase;
   final seen = <Seen>[];
 
+  /// `/slow` answers once this completes.
+  late Completer<void> release;
+
+  /// Completes once the server has received a request for [path].
+  Future<void> sawPath(String path) async {
+    for (var i = 0; i < 500 && !seen.any((s) => s.path == path); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(seen.map((s) => s.path), contains(path));
+  }
+
   setUp(() async {
     seen.clear();
+    release = Completer<void>();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     other = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     base = 'http://127.0.0.1:${server.port}';
@@ -73,11 +102,18 @@ void main() {
           res.headers.set('location', '/me');
         case '/challenge':
           res.statusCode = 401;
+        case '/slow':
+          await release.future;
+          res.write('{}');
         default:
           res.headers.contentType = ContentType.json;
           res.write(jsonEncode({'method': req.method, 'body': body}));
       }
-      await res.close();
+      try {
+        await res.close();
+      } catch (_) {
+        // The client gave up on a /slow request.
+      }
     }
 
     server.listen(handle);
@@ -85,6 +121,7 @@ void main() {
   });
 
   tearDown(() async {
+    if (!release.isCompleted) release.complete();
     await server.close(force: true);
     await other.close(force: true);
   });
@@ -155,6 +192,81 @@ void main() {
         (await http.send(RequestModel(), const {}, tabId: 't')).error,
         'Request URL is empty.',
       );
+    });
+  });
+
+  group('default scheme', () {
+    test('a URL inside the query does not count as the scheme', () {
+      final port = server.port;
+      final uri = buildUrl(
+        RequestModel(url: 'localhost:$port/cb?next=http://x/y'),
+        const {},
+        schemes: null,
+      );
+      expect('$uri', 'https://localhost:$port/cb?next=http://x/y');
+      expect(
+        '${buildUrl(RequestModel(url: 'example.com/a?u=ftp://h'), const {})}',
+        'https://example.com/a?u=ftp://h',
+      );
+    });
+
+    test('a scheme at the start is kept, whatever its case', () {
+      expect(
+        '${buildUrl(RequestModel(url: 'HTTP://example.com/a'), const {})}',
+        'http://example.com/a',
+      );
+      expect(
+        '${buildUrl(RequestModel(url: 'ws://example.com/a'), const {}, schemes: null)}',
+        'ws://example.com/a',
+      );
+      expect(
+        () => buildUrl(RequestModel(url: 'ftp://example.com/a'), const {}),
+        throwsA(isA<RequestBuildException>()),
+      );
+    });
+  });
+
+  group('settings changes', () {
+    test('an unrelated setting leaves a request in flight alone', () async {
+      final http = HttpService();
+      addTearDown(http.dispose);
+      final settings = AppSettings();
+      http.configure(settings);
+      final pending = http.send(
+        RequestModel(url: '$base/slow'),
+        const {},
+        tabId: 't',
+      );
+      await sawPath('/slow');
+      // The same object, changed in place, as the sound and theme toggles
+      // pass it.
+      settings
+        ..chaosMode = !settings.chaosMode
+        ..hoverHelp = !settings.hoverHelp
+        ..maxRedirects = 3;
+      http.configure(settings);
+      expect(http.settings.maxRedirects, 3);
+      release.complete();
+      final res = await pending;
+      expect(res.error, isNull);
+      expect(res.statusCode, 200);
+    });
+
+    test('a transport setting still closes open connections', () async {
+      final http = HttpService();
+      addTearDown(http.dispose);
+      final settings = AppSettings();
+      http.configure(settings);
+      final pending = http.send(
+        RequestModel(url: '$base/slow'),
+        const {},
+        tabId: 't',
+      );
+      await sawPath('/slow');
+      settings.receiveTimeoutS = 5;
+      http.configure(settings);
+      final res = await pending.timeout(const Duration(seconds: 5));
+      expect(res.error, isNotNull);
     });
   });
 
@@ -459,6 +571,182 @@ void main() {
       expect(result.response.error, contains('boom'));
       expect(result.pass, isFalse);
     });
+
+    test('Cancel during a pre-request script sends nothing', () async {
+      final http = HttpService();
+      addTearDown(http.dispose);
+      final entered = Completer<void>();
+      final gate = Completer<void>();
+      final engine = AsyncEngine((ctx) async {
+        if (ctx.phase == ScriptPhase.preRequest) {
+          entered.complete();
+          await gate.future;
+        }
+        return ScriptOutcome();
+      });
+      final exec = RequestExecutor(http, engine: engine);
+      final pending = exec.execute(
+        RequestModel(
+          url: '$base/echo',
+          preRequestScript: '//',
+          testScript: '//',
+        ),
+        ExecContext(scopes: VarScopes(), tabId: 'tab'),
+      );
+      await entered.future;
+      exec.cancel('tab');
+      gate.complete();
+      final result = await pending;
+      expect(result.response.error, 'Request cancelled.');
+      expect(seen, isEmpty);
+      expect(engine.phases, [ScriptPhase.preRequest]);
+
+      // The next send from the same tab goes out as usual.
+      final again = await exec.execute(
+        RequestModel(url: '$base/echo'),
+        ExecContext(scopes: VarScopes(), tabId: 'tab'),
+      );
+      expect(again.response.statusCode, 200);
+    });
+
+    test('Cancel reaches a request a script is sending', () async {
+      final http = HttpService();
+      addTearDown(http.dispose);
+      final sub = <ResponseData>[];
+      final engine = AsyncEngine((ctx) async {
+        final send = ctx.sendRequest!;
+        sub.add(await send(RequestModel(url: '$base/slow')));
+        // Still running after Cancel: this one must not go out at all.
+        sub.add(await send(RequestModel(url: '$base/after')));
+        return ScriptOutcome();
+      });
+      final exec = RequestExecutor(http, engine: engine);
+      final pending = exec.execute(
+        RequestModel(url: '$base/echo', preRequestScript: '//'),
+        ExecContext(scopes: VarScopes(), tabId: 'tab'),
+      );
+      await sawPath('/slow');
+      exec.cancel('tab');
+      final result = await pending.timeout(const Duration(seconds: 5));
+      expect(sub.map((r) => r.error), [
+        'Request cancelled.',
+        'Request cancelled.',
+      ]);
+      expect(result.response.error, 'Request cancelled.');
+      expect(seen.map((s) => s.path), ['/slow']);
+    });
+
+    test('Cancel during an OAuth token request sends nothing after', () async {
+      final http = HttpService();
+      addTearDown(http.dispose);
+      final exec = RequestExecutor(http);
+      final pending = exec.execute(
+        RequestModel(
+          url: '$base/echo',
+          authType: AuthType.oauth2,
+          authParams: {
+            'grant_type': 'client_credentials',
+            'accessTokenUrl': '$base/slow',
+            'clientId': 'id',
+            'clientSecret': 'secret',
+          },
+        ),
+        ExecContext(scopes: VarScopes(), tabId: 'tab'),
+      );
+      await sawPath('/slow');
+      exec.cancel('tab');
+      final result = await pending.timeout(const Duration(seconds: 5));
+      expect(result.response.error, 'Request cancelled.');
+      expect(seen.map((s) => s.path), ['/slow']);
+    });
+
+    test(
+      'a request that throws is listed, and the runner can run again',
+      () async {
+        final http = HttpService();
+        var broken = true;
+        final engine = FakeEngine((_, _) {
+          if (broken) throw StateError('engine broke');
+          return ScriptOutcome();
+        });
+        final runner = RunnerService(http, engine: engine);
+        addTearDown(runner.dispose);
+        final requests = [
+          RequestModel(name: 'A', url: '$base/A', preRequestScript: '//'),
+          RequestModel(name: 'B', url: '$base/B'),
+        ];
+        await runner.start(requests: requests);
+        expect(runner.running, isFalse);
+        expect(runner.total, 2);
+        expect(runner.results.first.response.error, contains('engine broke'));
+        expect(runner.results.last.pass, isTrue);
+
+        broken = false;
+        await runner.start(requests: requests);
+        expect(runner.passed, 2);
+      },
+    );
+
+    test(
+      'a body file that cannot be opened fails that request only',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('aw_runner_file_');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/body.bin')..writeAsStringSync('data');
+        Process.runSync('chmod', ['000', file.path]);
+        final http = HttpService();
+        final runner = RunnerService(http);
+        addTearDown(runner.dispose);
+        await runner.start(
+          requests: [
+            RequestModel(
+              name: 'Upload',
+              method: 'POST',
+              url: '$base/upload',
+              bodyType: BodyType.binary,
+              body: file.path,
+            ),
+            RequestModel(name: 'B', url: '$base/B'),
+          ],
+        );
+        expect(runner.running, isFalse);
+        expect(
+          runner.results.first.response.error,
+          contains('Body file could not be read'),
+        );
+        expect(runner.results.last.pass, isTrue);
+        expect(seen.map((s) => s.path), ['/B']);
+      },
+      skip: Platform.isWindows ? 'needs POSIX file permissions' : false,
+    );
+
+    test(
+      'Stop ends the delay between requests, so Run works at once',
+      () async {
+        final http = HttpService();
+        final runner = RunnerService(http);
+        addTearDown(runner.dispose);
+        final requests = [
+          RequestModel(name: 'A', url: '$base/A'),
+          RequestModel(name: 'B', url: '$base/B'),
+        ];
+        final first = runner.start(
+          requests: requests,
+          delayBetween: const Duration(seconds: 60),
+        );
+        await sawPath('/A');
+        while (runner.results.isEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        runner.stop();
+        await first.timeout(const Duration(seconds: 2));
+        expect(seen.map((s) => s.path), ['/A']);
+
+        await runner.start(requests: requests);
+        expect(runner.total, 2);
+        expect(runner.passed, 2);
+      },
+    );
 
     test('runner follows setNextRequest and stops on null', () async {
       final http = HttpService();

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -867,17 +868,35 @@ class _LoadTestScreenState extends State<LoadTestScreen> {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _saving = true);
     try {
-      final text = switch (format) {
-        'csv' => await buildLoadCsv(_svc),
-        'json' => await buildLoadJson(_svc, widget.title),
-        _ => await buildLoadHtml(_svc, widget.title),
-      };
+      // The CSV and JSON exports hold every call, which after a long run
+      // is more than fits in memory as one text and again as its bytes.
+      // On the desktops the picker gives back a real file, so it is asked
+      // for the place only and the report is then written there in pieces.
+      // The mobile pickers write the file themselves and need the bytes;
+      // the HTML report is capped and small either way.
+      final inPieces =
+          format != 'html' &&
+          (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
       final path = await savePickedFile(
         dialogTitle: 'Save load test report',
         fileName: '$_slug.$format',
         extensions: [format],
-        bytes: utf8.encode(text),
+        bytes: inPieces
+            ? Uint8List(0)
+            : utf8.encode(switch (format) {
+                'csv' => await buildLoadCsv(_svc),
+                'json' => await buildLoadJson(_svc, widget.title),
+                _ => await buildLoadHtml(_svc, widget.title),
+              }),
       );
+      if (path != null && inPieces) {
+        await writeLoadReport(
+          File(path),
+          format == 'csv'
+              ? loadCsvChunks(_svc)
+              : loadJsonChunks(_svc, widget.title),
+        );
+      }
       if (path != null) {
         messenger.showSnackBar(SnackBar(content: Text('Saved $path')));
       }

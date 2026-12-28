@@ -292,6 +292,73 @@ void main() {
         ),
       );
     });
+
+    test('JSON of another shape is a FormatException too', () {
+      String schema(String body) => '{"data": {"__schema": $body}}';
+      for (final text in [
+        // A list is expected.
+        schema('{"types": "oops"}'),
+        // Its items are objects.
+        schema('{"types": [42]}'),
+        // A type reference is an object.
+        schema(
+          '{"types": [{"kind": "OBJECT", "name": "A", '
+          '"fields": [{"name": "f", "type": "String"}]}]}',
+        ),
+        // Descriptions and names are strings.
+        schema(
+          '{"types": [{"kind": "OBJECT", "name": "A", "description": 7}]}',
+        ),
+        schema('{"types": [], "queryType": {"name": 5}}'),
+        schema(
+          '{"types": [{"kind": "OBJECT", "name": "A", "fields": '
+          '[{"name": "f", "type": {"kind": "SCALAR", "name": 1}}]}]}',
+        ),
+        '{"errors": "nope"}',
+      ]) {
+        expect(
+          () => GraphqlSchema.fromIntrospection(text),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains('not an introspection result'),
+            ),
+          ),
+          reason: text,
+        );
+      }
+    });
+  });
+
+  group('schema cache', () {
+    setUp(graphqlSchemaCache.clear);
+    tearDown(graphqlSchemaCache.clear);
+
+    test('keeps only the latest fetches', () {
+      final schema = GraphqlSchema(types: const {});
+      for (var i = 1; i <= maxCachedGraphqlSchemas + 2; i++) {
+        cacheGraphqlSchema('u$i', schema);
+      }
+      expect(graphqlSchemaCache.keys, [
+        for (var i = 3; i <= maxCachedGraphqlSchemas + 2; i++) 'u$i',
+      ]);
+      expect(maxCachedGraphqlSchemas, 8);
+    });
+
+    test('fetching a URL again makes it the newest', () {
+      final old = GraphqlSchema(types: const {});
+      final fresh = GraphqlSchema(types: const {});
+      for (var i = 1; i <= maxCachedGraphqlSchemas; i++) {
+        cacheGraphqlSchema('u$i', old);
+      }
+      cacheGraphqlSchema('u1', fresh);
+      cacheGraphqlSchema('next', old);
+      expect(graphqlSchemaCache.length, maxCachedGraphqlSchemas);
+      expect(graphqlSchemaCache['u1'], same(fresh));
+      expect(graphqlSchemaCache.containsKey('u2'), isFalse);
+      expect(graphqlSchemaCache.keys.last, 'next');
+    });
   });
 
   group('path at the cursor', () {

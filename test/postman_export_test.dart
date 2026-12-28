@@ -7,6 +7,8 @@ import 'package:api_workbench/services/postman_import.dart';
 import 'package:api_workbench/services/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/secret_fixtures.dart';
+
 String fixture(String name) =>
     File('test/fixtures/postman/$name').readAsStringSync();
 
@@ -973,11 +975,29 @@ void main() {
           [env],
           globals: globals,
           includeCurrentValues: true,
+          includeSecrets: true,
         ),
       );
       expect(full.collections.single.variables.single.current, 'cur');
       expect(full.environments.single.variables.single.current, 'cur2');
       expect(full.globals.single.current, 'cur3');
+
+      // Current values alone: a secret variable keeps neither of its two.
+      final shared = parseWorkspaceJson(
+        buildWorkspaceJson(
+          [col],
+          [env],
+          globals: globals,
+          includeCurrentValues: true,
+        ),
+      );
+      expect(shared.collections.single.variables.single.current, 'cur');
+      expect(shared.globals.single.current, 'cur3');
+      final secret = shared.environments.single.variables.single;
+      expect(secret.key, 'b');
+      expect(secret.secret, isTrue);
+      expect(secret.value, isEmpty);
+      expect(secret.current, isNull);
     });
 
     test('the export itself is not changed by dropping current values', () {
@@ -1133,6 +1153,80 @@ void main() {
       // The collection itself keeps its secrets.
       expect(original.auth.apiKeyValue, 'live-key');
       expect(original.requests.first.auth.params['accessToken'], 'eyJ-live');
+    });
+
+    test('outside auth settings are left out as well', () {
+      final col = secretCollection();
+      final env = secretEnvironment();
+      final globals = secretGlobals();
+      for (final current in [false, true]) {
+        final out = buildWorkspaceExport(
+          [col],
+          [env],
+          globals: globals,
+          includeCurrentValues: current,
+        );
+        for (final secret in fixtureSecrets) {
+          expect(out.json, isNot(contains(secret)), reason: secret);
+        }
+        for (final plain in fixturePlain) {
+          expect(out.json, contains(plain), reason: plain);
+        }
+        // Six in auth settings, then two headers, the MQTT password and
+        // the initial values of three secret variables (and the current
+        // values of two of them, when those are written at all).
+        expect(out.secretsLeftOut, current ? 14 : 12);
+
+        // The file imports back with the same shape, the fields empty.
+        final back = parseWorkspaceJson(out.json);
+        final request = back.collections.single.requests.first;
+        expect(request.headers.map((h) => '${h.key}=${h.value}'), [
+          'Authorization=',
+          'Cookie=',
+          'X-Trace=keep-me-header',
+        ]);
+        final broker = back.collections.single.requests[1];
+        expect(broker.protocolConfig, {'username': 'alice', 'password': ''});
+        final apiSecret = back.collections.single.variables.last;
+        expect(apiSecret.key, 'apiSecret');
+        expect(apiSecret.secret, isTrue);
+        expect(apiSecret.value, isEmpty);
+        expect(apiSecret.current, isNull);
+        expect(back.environments.single.variables.last.value, isEmpty);
+        expect(back.globals.single.value, isEmpty);
+      }
+
+      // What is exported from keeps its secrets.
+      expect(col.requests.first.headers.first.value, 'Bearer hdr-bearer-0006');
+      expect(col.requests[1].protocolConfig['password'], 'mqtt-pass-0007');
+      expect(col.variables.last.value, 'colvar-initial-0009');
+      expect(env.variables.last.current, 'env-current-0012');
+    });
+
+    test('values that only name a variable are kept', () {
+      final col = CollectionModel(
+        name: 'Refs',
+        variables: [KV(key: 'token', value: '{{loginToken}}', secret: true)],
+        requests: [
+          RequestModel(
+            name: 'Get',
+            headers: [
+              KV(key: 'Authorization', value: 'Bearer {{token}}'),
+              KV(key: 'X-Api-Key', value: '{{apiKey}}'),
+              KV(key: 'Cookie', value: 'session=typed-cookie'),
+            ],
+          ),
+        ],
+      );
+      final out = buildWorkspaceExport([col], []);
+      expect(out.secretsLeftOut, 1);
+      final back = parseWorkspaceJson(out.json).collections.single;
+      expect(back.variables.single.value, '{{loginToken}}');
+      expect(back.requests.single.headers.map((h) => h.value), [
+        'Bearer {{token}}',
+        '{{apiKey}}',
+        '',
+      ]);
     });
 
     test('are written when asked for', () {

@@ -138,8 +138,9 @@ class _SseEditorState extends State<SseEditor> {
         connectLabel: 'Start',
         connectHelp:
             'Open the stream and show events as they arrive. If the server '
-            'drops it, it reconnects with the last event id. Pressing Enter '
-            'in the URL field does the same.',
+            'drops a GET stream, it reconnects with the last event id; a '
+            'POST is sent again only when reconnecting is switched on in '
+            'Settings. Pressing Enter in the URL field does the same.',
         stopLabel: 'Stop',
         stopHelp: 'Close the stream and stop reconnecting.',
         onConnect: _start,
@@ -197,7 +198,11 @@ class _SseEditorState extends State<SseEditor> {
           label: 'Settings',
           title: 'Stream settings',
           help: 'Reconnecting, the wait between attempts and comment lines.',
-          child: _SettingsTab(settings: _s, onChanged: _save),
+          child: _SettingsTab(
+            settings: _s,
+            method: post ? 'POST' : 'GET',
+            onChanged: _save,
+          ),
         ),
         ProtocolTabSpec(
           label: flowTabLabel(req),
@@ -278,9 +283,16 @@ class _BodyTab extends StatelessWidget {
 }
 
 class _SettingsTab extends StatefulWidget {
-  const _SettingsTab({required this.settings, required this.onChanged});
+  const _SettingsTab({
+    required this.settings,
+    required this.method,
+    required this.onChanged,
+  });
 
   final SseSettings settings;
+
+  /// The request method, which decides whether reconnecting starts out on.
+  final String method;
   final VoidCallback onChanged;
 
   @override
@@ -305,9 +317,11 @@ class _SettingsTabState extends State<_SettingsTab> {
         help:
             'After the stream ends or fails, wait and connect again, sending '
             'the last event id so the server can resume. Stop cancels it. '
-            'A non-200 answer is never retried.',
+            'A non-200 answer is never retried. On for GET and off for POST '
+            'until you choose: reconnecting sends the request again, so a '
+            'POST would repeat what it did (and be billed again).',
         example: 'Last-Event-ID: 42',
-        value: s.autoReconnect,
+        value: s.reconnectsFor(widget.method),
         onChanged: (v) => _change(() => s.autoReconnect = v),
       ),
       const SizedBox(height: 10),
@@ -321,7 +335,8 @@ class _SettingsTabState extends State<_SettingsTab> {
               label: 'Default retry (ms)',
               help:
                   'How long to wait before reconnecting, until the server '
-                  'sets its own with a retry: line.',
+                  'sets its own with a retry: line. The wait is never '
+                  'shorter than 1000 ms.',
               example: '3000',
               number: true,
               value: '${s.defaultRetryMs}',
@@ -337,7 +352,8 @@ class _SettingsTabState extends State<_SettingsTab> {
               label: 'Reconnects before giving up',
               help:
                   'How many reconnects in a row to try before stopping. A '
-                  'successful connection resets the count. 0 keeps trying.',
+                  'connection that delivers an event resets the count. 0 '
+                  'keeps trying.',
               example: '10',
               number: true,
               value: '${s.maxReconnects}',

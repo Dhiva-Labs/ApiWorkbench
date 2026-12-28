@@ -190,12 +190,7 @@ class ProtocolEditorFrame extends StatelessWidget {
         ),
       ],
     );
-    return LayoutBuilder(
-      builder: (context, box) {
-        if (box.maxHeight >= 280) return body;
-        return SingleChildScrollView(child: SizedBox(height: 360, child: body));
-      },
-    );
+    return ShortPaneScroll(minHeight: 280, height: 360, child: body);
   }
 }
 
@@ -363,6 +358,10 @@ Future<void> saveOrAsk(
   String? selected = state.collections.isNotEmpty
       ? state.collections.first.id
       : null;
+  // Save needs somewhere to save to: a new name, or a collection picked.
+  bool canSave() =>
+      newColCtrl.text.trim().isNotEmpty ||
+      state.collectionById(selected) != null;
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => ControllerScope(
@@ -430,7 +429,8 @@ Future<void> saveOrAsk(
                     suffixIcon: HelpTip(
                       state.collections.isEmpty
                           ? 'Collections group saved requests, for example '
-                                'one per API or project.'
+                                'one per API or project. Type a name to save '
+                                'into a new one.'
                           : 'Type a name here to save into a new collection '
                                 'instead of the one picked above.',
                       title: 'New collection',
@@ -441,12 +441,13 @@ Future<void> saveOrAsk(
                       minHeight: 32,
                     ),
                   ),
+                  onChanged: (_) => setLocal(() {}),
                 ),
               ],
             ),
           ),
           primary: FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: canSave() ? () => Navigator.pop(ctx, true) : null,
             child: const Text('Save'),
           ),
           actions: [
@@ -455,7 +456,7 @@ Future<void> saveOrAsk(
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: canSave() ? () => Navigator.pop(ctx, true) : null,
               child: const Text('Save'),
             ),
           ],
@@ -840,6 +841,7 @@ class HelpField extends StatefulWidget {
     this.enabled = true,
     this.trailing,
     this.onSubmitted,
+    this.onBlur,
   });
 
   final String label;
@@ -859,6 +861,11 @@ class HelpField extends StatefulWidget {
   final Widget? trailing;
   final ValueChanged<String>? onSubmitted;
 
+  /// Called when the field loses focus: the place to tidy what was typed,
+  /// such as raising a number to its minimum. Doing that in [onChanged]
+  /// would rewrite the text while it is being typed.
+  final VoidCallback? onBlur;
+
   @override
   State<HelpField> createState() => _HelpFieldState();
 }
@@ -867,7 +874,12 @@ class _HelpFieldState extends State<HelpField> {
   late final TextEditingController _c = TextEditingController(
     text: widget.value,
   );
+  late final FocusNode _focus = FocusNode()..addListener(_focusChanged);
   bool _hidden = true;
+
+  void _focusChanged() {
+    if (!_focus.hasFocus) widget.onBlur?.call();
+  }
 
   /// An empty number field counts as 0, so clearing it to type a new number
   /// is not undone.
@@ -888,6 +900,7 @@ class _HelpFieldState extends State<HelpField> {
   @override
   void dispose() {
     _c.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -896,6 +909,7 @@ class _HelpFieldState extends State<HelpField> {
     final obscured = widget.obscure && _hidden;
     return TextField(
       controller: _c,
+      focusNode: _focus,
       enabled: widget.enabled,
       obscureText: obscured,
       minLines: obscured ? 1 : widget.minLines,

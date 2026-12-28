@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -79,7 +81,34 @@ class _Folder {
   final String path;
   final children = <Object>[];
 
-  int get count => children.fold(0, (s, c) => s + (c is _Folder ? c.count : 1));
+  /// Requests inside, subfolders included. Worked out once, on first use:
+  /// the tree is complete by then and is not changed afterwards.
+  late final int count = children.fold(
+    0,
+    (s, c) => s + (c is _Folder ? c.count : 1),
+  );
+}
+
+/// Saves after a pause in typing, and on demand. Saving writes the whole
+/// workspace and re-renders the sidebar, which is too much per keystroke.
+class _LazySave {
+  _LazySave(this.save);
+
+  final VoidCallback save;
+  Timer? _timer;
+
+  void touch() {
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 400), flush);
+  }
+
+  /// Saves now if an edit is still waiting.
+  void flush() {
+    if (_timer == null) return;
+    _timer!.cancel();
+    _timer = null;
+    save();
+  }
 }
 
 class _SidebarState extends State<Sidebar> {
@@ -87,7 +116,17 @@ class _SidebarState extends State<Sidebar> {
   String _filter = '';
   final Set<String> _expanded = {};
 
+  /// Keeps the search text while the box is away (Environments has none),
+  /// so the box and the filtered list still agree when it comes back.
+  final _search = TextEditingController();
+
   SidebarSection get _section => widget.section ?? _own;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -121,6 +160,7 @@ class _SidebarState extends State<Sidebar> {
             child: SizedBox(
               height: 34,
               child: TextField(
+                controller: _search,
                 style: const TextStyle(fontSize: 13),
                 decoration: InputDecoration(
                   hintText: _section == SidebarSection.collections
@@ -276,14 +316,19 @@ class _SidebarState extends State<Sidebar> {
       );
     }
     final activeId = state.activeTab?.request.id;
-    final rows = <Widget>[];
+    // The visible rows, each as a function that builds its widget (and its
+    // menu) only when the row scrolls into view. A big collection has
+    // thousands of rows, and the panel is rebuilt on every keystroke in
+    // the editor.
+    final rows = <Widget Function()>[];
     for (final c in cols) {
-      final tree = _tree(c);
-      if (_filter.isNotEmpty && tree.count == 0) continue;
       final key = 'c:${c.id}';
       final open = _filter.isNotEmpty || _expanded.contains(key);
+      // A closed collection needs no tree; a search opens them all.
+      final tree = open ? _tree(c) : null;
+      if (_filter.isNotEmpty && tree!.count == 0) continue;
       rows.add(
-        _row(
+        () => _row(
           depth: 0,
           expanded: open,
           icon: Icons.inventory_2_outlined,
@@ -295,12 +340,16 @@ class _SidebarState extends State<Sidebar> {
           menu: _collectionMenu(state, c),
         ),
       );
-      if (open) _children(state, c, tree, 1, activeId, rows);
+      if (tree != null) _children(state, c, tree, 1, activeId, rows);
     }
     if (rows.isEmpty) return _empty('No requests match "$_filter".');
-    return ListView(
+    return ListView.builder(
       padding: const EdgeInsets.fromLTRB(6, 0, 6, 12),
-      children: rows,
+      // Every row is this tall (see _row), which lets the list place and
+      // scroll thousands of them without measuring each.
+      itemExtent: (isTouch(context) ? minTouchTarget : 32) + 2,
+      itemCount: rows.length,
+      itemBuilder: (_, i) => rows[i](),
     );
   }
 
@@ -310,14 +359,14 @@ class _SidebarState extends State<Sidebar> {
     _Folder folder,
     int depth,
     String? activeId,
-    List<Widget> out,
+    List<Widget Function()> out,
   ) {
     for (final child in folder.children) {
       if (child is _Folder) {
         final key = 'f:${c.id}/${child.path}';
         final open = _filter.isNotEmpty || _expanded.contains(key);
         out.add(
-          _row(
+          () => _row(
             depth: depth,
             expanded: open,
             icon: open ? Icons.folder_open_outlined : Icons.folder_outlined,
@@ -334,7 +383,7 @@ class _SidebarState extends State<Sidebar> {
         final showExamples =
             child.examples.isNotEmpty && _expanded.contains(exKey);
         out.add(
-          _row(
+          () => _row(
             depth: depth,
             method: child.kind == RequestKind.http
                 ? child.method
@@ -354,7 +403,7 @@ class _SidebarState extends State<Sidebar> {
         if (showExamples) {
           for (final e in child.examples) {
             out.add(
-              _row(
+              () => _row(
                 depth: depth + 1,
                 icon: Icons.bookmark_outline,
                 label: e.name,
@@ -646,7 +695,9 @@ class _SidebarState extends State<Sidebar> {
   );
 
   Widget _folderMenu(CollectionModel c, _Folder f) {
-    final inFolder = [
+    // Looked up when Run or Load test is chosen, not for every folder row
+    // on every build.
+    List<RequestModel> inFolder() => [
       for (final r in c.requests)
         if (r.folder == f.path || r.folder.startsWith('${f.path}/')) r,
     ];
@@ -697,8 +748,8 @@ class _SidebarState extends State<Sidebar> {
           collectionId: c.id,
           folder: f.path,
         ),
-        'run' => _openRunner(c, inFolder, '${c.name} › ${f.name}'),
-        'load' => _openLoadTest(c, inFolder, '${c.name} › ${f.name}'),
+        'run' => _openRunner(c, inFolder(), '${c.name} › ${f.name}'),
+        'load' => _openLoadTest(c, inFolder(), '${c.name} › ${f.name}'),
         _ => null,
       },
     );
@@ -770,6 +821,7 @@ class _SidebarState extends State<Sidebar> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
 
   void _editCollectionVariables(AppState state, CollectionModel c) {
+    final saver = _LazySave(state.updateCollections);
     showDialog<void>(
       context: context,
       builder: (ctx) => AdaptiveDialog(
@@ -787,7 +839,7 @@ class _SidebarState extends State<Sidebar> {
             Expanded(
               child: VariablesEditor(
                 rows: c.variables,
-                onChanged: state.updateCollections,
+                onChanged: saver.touch,
                 valueHelp:
                     'The value that replaces {{name}} when you send. The '
                     'active environment\'s value wins on a name clash.',
@@ -802,7 +854,8 @@ class _SidebarState extends State<Sidebar> {
           ),
         ],
       ),
-    );
+      // However the dialog closes, the last edit is saved.
+    ).whenComplete(saver.flush);
   }
 
   Future<void> _newCollectionDialog(AppState state) async {
@@ -1020,7 +1073,39 @@ class _SidebarState extends State<Sidebar> {
     if (mounted) _editEnvironment(state, env);
   }
 
+  /// Asks before an environment is deleted, as collections do.
+  Future<bool> _confirmDeleteEnvironment(EnvironmentModel env) async {
+    final n = env.variables.length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text('Delete "${env.name}"?'),
+        content: Text(
+          'This removes the environment and its $n '
+          '${n == 1 ? 'variable' : 'variables'}.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Palette.delete,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
   void _editEnvironment(AppState state, EnvironmentModel env) {
+    final saver = _LazySave(state.updateEnvironment);
     showDialog<void>(
       context: context,
       builder: (ctx) => AdaptiveDialog(
@@ -1029,16 +1114,17 @@ class _SidebarState extends State<Sidebar> {
           IconButton(
             tooltip: 'Delete this environment',
             icon: Icon(Icons.delete_outline, size: 19, color: Palette.delete),
-            onPressed: () {
+            onPressed: () async {
+              if (!await _confirmDeleteEnvironment(env)) return;
               state.deleteEnvironment(env);
-              Navigator.pop(ctx);
+              if (ctx.mounted) Navigator.pop(ctx);
             },
           ),
         ],
         height: 380,
         content: VariablesEditor(
           rows: env.variables,
-          onChanged: state.updateEnvironment,
+          onChanged: saver.touch,
           valueHelp:
               'The value that replaces {{name}} while this environment is '
               'active. It wins over a collection variable of the same name.',
@@ -1051,7 +1137,8 @@ class _SidebarState extends State<Sidebar> {
           ),
         ],
       ),
-    );
+      // However the dialog closes, the last edit is saved.
+    ).whenComplete(saver.flush);
   }
 
   // ---------------- History ----------------

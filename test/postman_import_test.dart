@@ -958,9 +958,123 @@ void main() {
     expect(bare.collections.single.requests.single.folder, '');
   });
 
+  test('a method that is not an HTTP method is kept and reported', () {
+    Map<String, dynamic> item(String name, Object? method) => {
+      'name': name,
+      'request': {'method': method, 'url': 'https://x.test/'},
+    };
+    final r = importApiFile(
+      jsonEncode({
+        'info': {'name': 'Methods', 'schema': 'collection/v2.1.0'},
+        'item': [
+          item('plain', 'post'),
+          item('webdav', 'VERSION-CONTROL'),
+          item('command', 'GET;reboot'),
+          item('substitution', r'GET $(reboot)'),
+          item('number', 1),
+        ],
+      }),
+    );
+    final methods = [for (final q in r.collections.single.requests) q.method];
+    // Nothing is rewritten: the user sees what the file said.
+    expect(methods, [
+      'POST',
+      'VERSION-CONTROL',
+      'GET;REBOOT',
+      r'GET $(REBOOT)',
+      '1',
+    ]);
+    expect(r.invalidMethods, 2);
+    expect(r.warnings.single, contains('2 request(s) have a method'));
+
+    expect(isHttpMethodToken('M-SEARCH'), isTrue);
+    expect(isHttpMethodToken(''), isFalse);
+    expect(isHttpMethodToken('GET\nX'), isFalse);
+    expect(isHttpMethodToken('"GET"'), isFalse);
+
+    // A workspace file goes through the same check.
+    final ws = importApiFile(
+      buildWorkspaceJson([
+        CollectionModel(
+          name: 'W',
+          requests: [
+            RequestModel(name: 'a', method: 'GET reboot'),
+            RequestModel(name: 'b', method: 'PATCH'),
+          ],
+        ),
+      ], []),
+    );
+    expect(ws.invalidMethods, 1);
+  });
+
   test('rejects non-JSON and unrelated JSON', () {
     expect(() => importApiFile('nope'), throwsFormatException);
     expect(() => importApiFile('{"hello": 1}'), throwsFormatException);
+  });
+
+  test('a field of the wrong kind is a readable error, not a crash', () {
+    Matcher says(String text) => throwsA(
+      isA<FormatException>().having(
+        (e) => e.message,
+        'message',
+        contains(text),
+      ),
+    );
+    Map<String, dynamic> postman(Object? item) => {
+      'info': {'name': 'P', 'schema': 'collection/v2.1.0'},
+      'item': [item],
+    };
+    expect(
+      () =>
+          importApiFile(jsonEncode(postman({'name': 'Broken', 'request': []}))),
+      says(
+        'The request "Broken" cannot be imported: its "request" must be '
+        'an object or a URL, not a list.',
+      ),
+    );
+    expect(
+      () => importApiFile(jsonEncode(postman({'name': 'N', 'request': 7}))),
+      says('The request "N" cannot be imported'),
+    );
+    // A request given as a URL, or left out of a folder, is still fine.
+    final ok = importApiFile(
+      jsonEncode(postman({'name': 'Url', 'request': 'https://x.test/a'})),
+    );
+    expect(ok.collections.single.requests.single.url, 'https://x.test/a');
+
+    Map<String, dynamic> workspace(Object? request) => {
+      'app': 'apiworkbench',
+      'format': 1,
+      'collections': [
+        {
+          'name': 'W',
+          'requests': [request],
+        },
+      ],
+      'environments': [],
+    };
+    for (final bad in [
+      workspace({'name': 'a', 'method': 1}),
+      workspace('not a request'),
+      {'app': 'apiworkbench', 'format': 1, 'collections': {}},
+      {'app': 'apiworkbench', 'format': 'one'},
+    ]) {
+      expect(
+        () => importApiFile(jsonEncode(bad)),
+        says('The workspace export cannot be read'),
+        reason: '$bad',
+      );
+      expect(
+        () => parseWorkspaceJson(jsonEncode(bad)),
+        says('The workspace export cannot be read'),
+        reason: '$bad',
+      );
+    }
+    // A newer format still gets its own message.
+    expect(
+      () => parseWorkspaceJson('{"app": "apiworkbench", "format": 999}'),
+      says('Update ApiWorkbench'),
+    );
   });
 
   test('script conversion handles status classes and json literals', () {

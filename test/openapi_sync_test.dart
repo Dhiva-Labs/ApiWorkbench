@@ -243,6 +243,11 @@ void main() {
         sourceUrlToKeep(Uri.parse('http://h.test:8080/a.yaml?token=x')),
         'http://h.test:8080/a.yaml',
       );
+      // A name that cannot be decoded (%FF is not UTF-8) is kept as it is.
+      expect(
+        sourceUrlToKeep(Uri.parse('https://h.test/a.yaml?%FF=1&token=x&v=2')),
+        'https://h.test/a.yaml?%FF=1&v=2',
+      );
     });
 
     test('a file keeps its name only, never its folder', () {

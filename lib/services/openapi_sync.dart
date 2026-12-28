@@ -151,6 +151,9 @@ String _queryName(String part) {
     return Uri.decodeQueryComponent(raw);
   } on ArgumentError {
     return raw;
+  } on FormatException {
+    // Escapes that are well formed but not UTF-8, such as %ff.
+    return raw;
   }
 }
 

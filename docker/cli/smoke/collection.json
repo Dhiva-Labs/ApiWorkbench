@@ -9,6 +9,7 @@
           "name": "Health",
           "method": "GET",
           "url": "{{base}}/health.json",
+          "testScript": "pm.test('the script engine runs', () => pm.expect(pm.response.json().ok).to.eql(true));",
           "assertions": [
             {
               "kind": "statusEquals",

@@ -174,10 +174,14 @@ void main() {
     ],
   );
 
+  // Exported with its secrets: the runs below need the secret variable.
   String workspace(
     List<CollectionModel> cols, [
     List<EnvironmentModel> envs = const [],
-  ]) => file('workspace.json', buildWorkspaceJson(cols, envs));
+  ]) => file(
+    'workspace.json',
+    buildWorkspaceJson(cols, envs, includeSecrets: true),
+  );
 
   group('end to end', () {
     test('runs a workspace with an environment and a CSV file', () async {
@@ -623,40 +627,78 @@ void main() {
       expect(failure['message'], 'ReferenceError: nope');
     });
 
-    test(
-      'without a script engine one warning says scripts are skipped',
-      () async {
-        final ws = workspace([scripted()], [staging()]);
-        final json = '${dir.path}/w.json';
-        final r = await cli([
-          'run',
-          ws,
-          '-e',
-          'Staging',
-          '-r',
-          'cli,json',
-          '--reporter-json-export',
-          json,
-        ], engine: () => null);
-        expect(r.code, 0);
+    test('without a script engine a collection with scripts does not run, '
+        'and says why', () async {
+      final ws = workspace([scripted()], [staging()]);
+      final json = '${dir.path}/w.json';
+      final r = await cli([
+        'run',
+        ws,
+        '-e',
+        'Staging',
+        '-r',
+        'cli,json',
+        '--reporter-json-export',
+        json,
+      ], engine: () => null);
+      expect(r.code, 2, reason: r.out + r.err);
+      expect(r.err, contains('the script engine cannot start'));
+      expect(r.err, contains('--no-scripts'));
+      expect(r.out, isEmpty);
+      expect(seen, isEmpty, reason: 'nothing was sent');
+      expect(File(json).existsSync(), isFalse);
+
+      // A collection without scripts needs no engine.
+      final plain = workspace([shop()], [staging()]);
+      final quiet = await cli(['run', plain, '-e', 'Staging']);
+      expect(quiet.code, 0, reason: quiet.out + quiet.err);
+      expect(quiet.err, isEmpty);
+    });
+
+    test('--no-scripts runs without the scripts and warns once', () async {
+      final ws = workspace([scripted()], [staging()]);
+      final json = '${dir.path}/w.json';
+      for (final withEngine in [false, true]) {
+        seen.clear();
+        var made = 0;
+        final r = await cli(
+          [
+            'run',
+            ws,
+            '-e',
+            'Staging',
+            '--no-scripts',
+            '-r',
+            'cli,json',
+            '--reporter-json-export',
+            json,
+          ],
+          engine: () {
+            made++;
+            return withEngine
+                ? FakeEngine((_, _) => ScriptOutcome(error: 'must not run'))
+                : null;
+          },
+        );
+        expect(r.code, 0, reason: r.out + r.err);
+        expect(made, 0, reason: 'no engine is started');
+        expect(seen.map((s) => s.path), ['/a', '/b', '/c']);
         expect(
-          RegExp('no script engine').allMatches(r.err).length,
+          RegExp('scripts, which are skipped').allMatches(r.err).length,
           1,
           reason: r.err,
         );
         expect(r.err.trim().split('\n').length, 1);
         final report = jsonDecode(File(json).readAsStringSync()) as Map;
-        expect(
-          (report['warnings'] as List).single,
-          contains('no script engine'),
-        );
+        expect((report['warnings'] as List).single, contains('--no-scripts'));
+      }
 
-        // A collection without scripts gets no warning.
-        final plain = workspace([shop()], [staging()]);
-        final quiet = await cli(['run', plain, '-e', 'Staging']);
-        expect(quiet.err, isEmpty);
-      },
-    );
+      // A collection without scripts gets no warning.
+      final plain = workspace([shop()], [staging()]);
+      final quiet = await cli(['run', plain, '-e', 'Staging', '--no-scripts']);
+      expect(quiet.code, 0, reason: quiet.out + quiet.err);
+      expect(quiet.err, isEmpty);
+    });
   });
 
   group('working directory', () {
@@ -1029,6 +1071,7 @@ void main() {
         expect(h.out, contains('--reporter-junit-export'));
         expect(h.out, contains('--working-dir'));
         expect(h.out, contains('--[no-]insecure-file-read'));
+        expect(h.out, contains('--no-scripts'));
         expect(h.out, contains('Exit codes'));
       }
     });
@@ -1129,13 +1172,80 @@ void main() {
         ['run', ws, '-d', file('header.csv', 'id\n')]: 'no data rows',
         ['run', ws, '-d', file('broken.csv', 'a,b\n"x')]: 'never closed',
         ['run', ws, '--folder', 'Orders']: 'No folder "Orders"',
+        // Fields of the wrong kind, which used to end in a stack trace.
+        [
+          'run',
+          file(
+            'request-list.json',
+            jsonEncode({
+              'info': {'name': 'P', 'schema': 'collection/v2.1.0'},
+              'item': [
+                {'name': 'Broken', 'request': []},
+              ],
+            }),
+          ),
+        ]: 'The request "Broken" cannot be imported',
+        [
+          'run',
+          file(
+            'method-number.json',
+            jsonEncode({
+              'app': 'apiworkbench',
+              'format': 1,
+              'collections': [
+                {
+                  'name': 'W',
+                  'requests': [
+                    {'name': 'a', 'method': 1, 'url': 'http://x.test/'},
+                  ],
+                },
+              ],
+              'environments': [],
+            }),
+          ),
+        ]: 'The workspace export cannot be read',
+        [
+          'run',
+          file(
+            'items-text.json',
+            jsonEncode({
+              'info': {'name': 'P', 'schema': 'collection/v2.1.0'},
+              'item': [
+                {'name': 'Folder', 'item': 'not a list', 'request': 7},
+              ],
+            }),
+          ),
+        ]: 'cannot be imported',
       };
       for (final e in cases.entries) {
         final r = await cli(e.key);
         expect(r.code, 2, reason: '${e.key}\n${r.out}${r.err}');
         expect(r.err, contains(e.value), reason: '${e.key}');
+        expect(
+          r.err.trim().split('\n').length,
+          1,
+          reason: 'one line, no stack trace: ${e.key}\n${r.err}',
+        );
       }
       expect(seen, isEmpty, reason: 'nothing was sent');
     });
+
+    test(
+      'an unexpected error is one line and exit code 2, not a crash',
+      () async {
+        final ws = workspace([shop()], [staging()]);
+        final r = await cli([
+          'run',
+          ws,
+          '-e',
+          'Staging',
+        ], engine: () => throw StateError('the engine blew up\nwith details'));
+        expect(r.code, 2, reason: r.out + r.err);
+        expect(
+          r.err.trim(),
+          'apiworkbench-cli: unexpected error: Bad state: the engine blew up',
+        );
+      },
+    );
   });
 }

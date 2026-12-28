@@ -37,6 +37,20 @@ class ImportReport {
   final unsupportedAuth = <String, int>{};
   final notes = <String>[];
 
+  /// HTTP requests, from any importer, whose method is not a word HTTP
+  /// allows (it has a space, a `;`, a quote...). The method is kept as
+  /// written; code samples quote it.
+  int get invalidMethods => collections.fold(
+    0,
+    (n, c) =>
+        n +
+        c.requests
+            .where(
+              (r) => r.kind == RequestKind.http && !isHttpMethodToken(r.method),
+            )
+            .length,
+  );
+
   bool get isEmpty =>
       collections.isEmpty && environments.isEmpty && globals.isEmpty;
 
@@ -45,6 +59,10 @@ class ImportReport {
     for (final e in unsupportedAuth.entries)
       '${e.value} request(s) or folder(s) use ${authLabel(e.key)} auth, '
           'which ApiWorkbench does not support; their auth was left empty.',
+    if (invalidMethods > 0)
+      '$invalidMethods request(s) have a method that is not a valid HTTP '
+          'method (it holds a space or another character a method cannot '
+          'have). It was kept as written: correct it before sending.',
     if (bodiesOnGetOrHead > 0)
       '$bodiesOnGetOrHead HEAD request(s) have a body, which '
           'ApiWorkbench does not send for HEAD.',

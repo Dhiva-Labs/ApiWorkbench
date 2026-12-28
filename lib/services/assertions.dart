@@ -190,10 +190,14 @@ AssertionResult _one(
       if (!jsonPathFound(v)) {
         return AssertionResult(a, false, 'path "${a.target}" not found');
       }
-      final actual = v?.toString() ?? 'null';
+      // An object or array is compared with the JSON that was typed,
+      // whatever its spacing and key order; its text form ({a: 1}) would
+      // never equal any JSON. Other values compare as text, as before.
+      final structured = v is Map || v is List;
+      final actual = structured ? jsonEncode(v) : (v?.toString() ?? 'null');
       return AssertionResult(
         a,
-        actual == a.expected,
+        structured ? _sameJson(v, a.expected) : actual == a.expected,
         'expected "${_trunc(a.expected)}", got "${_trunc(actual)}"',
       );
     case AssertKind.headerContains:
@@ -499,6 +503,30 @@ String _or(List<String> words) => words.length <= 1
 
 String _trunc(String s, [int max = 60]) =>
     s.length <= max ? s : '${s.substring(0, max - 1)}…';
+
+/// Whether the object or array [value] is the JSON written in [expected].
+bool _sameJson(Object? value, String expected) {
+  try {
+    return _deepEquals(value, jsonDecode(expected));
+  } on FormatException {
+    return false;
+  }
+}
+
+bool _deepEquals(Object? a, Object? b) {
+  if (a is Map && b is Map) {
+    return a.length == b.length &&
+        a.keys.every((k) => b.containsKey(k) && _deepEquals(a[k], b[k]));
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_deepEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
 
 /// A pattern typed into a check: plain (`^ok$`) or with flags
 /// (`/^ok$/i`), compiled once.

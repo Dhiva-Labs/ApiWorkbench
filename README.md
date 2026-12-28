@@ -264,6 +264,9 @@ it is published; a file that was attached by hand is left as it is.
 `apiworkbench-cli` runs a collection without the app, for CI. It reads an
 ApiWorkbench workspace export or a Postman collection, runs scripts, tests
 and captures like the app's runner, and exits with 1 when anything fails.
+A collection with scripts is not run when the script engine cannot start
+(exit code 2), so its tests are never skipped unnoticed; `--no-scripts` runs
+it without them.
 
 ```sh
 apiworkbench-cli run shop.postman_collection.json \
@@ -338,7 +341,7 @@ the same release:
   `-windows-x64.zip` or `-windows-arm64.zip` on the
   [releases page](https://github.com/Dhiva-Labs/ApiWorkbench/releases), with a
   `.sha256` file each and one `SHA256SUMS`. Unpack it anywhere and put `bin/`
-  on your `PATH`. There is no macOS build.
+  on your `PATH`; keep `bin/`, `lib/` and `assets/` together. There is no macOS build.
 - **Docker**: `docker run --rm -v "$PWD:/work" ghcr.io/dhiva-labs/apiworkbench-cli:<version> run collection.json`
   (amd64 and arm64; tags `<version>`, `<major>.<minor>`, `latest`).
 - **GitHub Action**: `uses: Dhiva-Labs/apiworkbench-action@v1` installs the

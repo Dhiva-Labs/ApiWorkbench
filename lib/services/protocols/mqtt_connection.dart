@@ -30,13 +30,17 @@ class MqttEndpoint {
   bool get secure => scheme == 'ssl' || scheme == 'wss';
   bool get websocket => scheme == 'ws' || scheme == 'wss';
 
+  /// The host as written inside a URL. [host] is the bare address, so an
+  /// IPv6 one needs its brackets back or its colons read as a port.
+  String get _urlHost => host.contains(':') ? '[$host]' : host;
+
   /// The address as shown in the log.
   String get display => websocket
-      ? '$scheme://$host:$port${path.isEmpty ? '' : path}'
-      : '$scheme://$host:$port';
+      ? '$scheme://$_urlHost:$port${path.isEmpty ? '' : path}'
+      : '$scheme://$_urlHost:$port';
 
   /// What the client library wants as the server of a WebSocket broker.
-  String get websocketUrl => '$scheme://$host$path';
+  String get websocketUrl => '$scheme://$_urlHost$path';
 
   /// Reads a broker URL. Accepts `tcp://` and `mqtt://` (plain),
   /// `ssl://`, `mqtts://` and `tls://` (TLS), `ws://` and `wss://`, or a
@@ -470,14 +474,29 @@ class MqttConnection extends LiveConnection {
           '${_returnCodeText(status?.returnCode)}',
           error: true,
         );
-        _drop(client);
+        _abandon(client);
         setLinkState(LinkState.idle);
       }
     } catch (e) {
       if (_client != client || isClosed) return;
       note('Could not connect: ${_connectError(e, client)}', error: true);
-      _drop(client);
+      _abandon(client);
       setLinkState(LinkState.idle);
+    }
+  }
+
+  /// Lets go of a client whose connect failed. The library starts its
+  /// keep-alive timer before the connection is up and stops it only in
+  /// disconnect(): left alone the timer re-arms for ever, and a socket that
+  /// got as far as opening stays open.
+  void _abandon(MqttServerClient client) {
+    // First, so the client's onDisconnected finds nothing left to report.
+    _drop(client);
+    try {
+      client.autoReconnect = false;
+      client.disconnect();
+    } catch (_) {
+      // Nothing was connected.
     }
   }
 

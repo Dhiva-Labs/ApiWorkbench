@@ -82,6 +82,15 @@ String _escape(
 /// POSIX shell: single quotes, which keep everything literal.
 String shQuote(String s) => "'${s.replaceAll("'", r"'\''")}'";
 
+final _shPlainWord = RegExp(r'^[A-Za-z][A-Za-z0-9_-]*$');
+
+/// An HTTP method on a POSIX shell command line: as it is when it is a plain
+/// word (`POST`, `M-SEARCH`), otherwise quoted. A method can come from an
+/// imported file and hold anything, such as `GET;reboot` or `GET $(reboot)`,
+/// which the shell would run if it were written bare.
+String shMethod(String method) =>
+    _shPlainWord.hasMatch(method) ? method : shQuote(method);
+
 /// PowerShell: single quotes, which take everything literally; `'` and the
 /// typographic quotes PowerShell also reads as quotes are doubled. Text with
 /// carriage returns or other control characters cannot sit in a single-quoted

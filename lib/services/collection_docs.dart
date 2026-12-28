@@ -452,18 +452,22 @@ class DocBuilder {
     }
   }
 
-  String _paramValue(KV k) {
-    final v = m(k.value);
-    if (!isSensitiveParam(k.key) || v.isEmpty || _onlyVariables(v)) return v;
-    return docMask;
-  }
+  String _paramValue(KV k) => maskParamValue(k.key, m(k.value));
 
   String _sampleNote(AuthConfig a) => switch (a.type) {
     AuthType.none ||
     AuthType.inherit ||
     AuthType.bearer ||
-    AuthType.basic ||
     AuthType.apiKey => '',
+    // The samples cannot hold the real header (it would give the password
+    // away), and what they show instead must not be sent as written.
+    AuthType.basic =>
+      a.basicUser.isEmpty && a.basicPassword.isEmpty
+          ? ''
+          : 'Basic auth: "base64(user:password)" in the samples is a '
+                'placeholder, not text to send. Put the Base64 of the user '
+                'name, a colon and the password in its place (with cURL, '
+                'use -u user:password instead of the header).',
     _ => '${a.type.label} auth is not part of the samples.',
   };
 
@@ -549,7 +553,13 @@ class DocBuilder {
           );
         }
       case RequestKind.sse:
-        facts.add('Reconnect automatically: ${_yes(j['autoReconnect'], true)}');
+        // As SseSettings reads it: the saved choice (`reconnect`, or an
+        // older `autoReconnect: false`), else only a GET stream reconnects.
+        final choice = j['reconnect'] is bool
+            ? j['reconnect']
+            : (j['autoReconnect'] == false ? false : null);
+        final get = r.method.toUpperCase() != 'POST';
+        facts.add('Reconnect automatically: ${_yes(choice, get)}');
         final retry = j['defaultRetryMs'];
         if (retry is num) facts.add('Retry delay: $retry ms');
         _facts(facts);
@@ -749,7 +759,9 @@ class DocBuilder {
             const ['Field', 'Value'],
             [
               for (final f in fields)
-                [m(f.key), f.isFile ? '(file) ${m(f.value)}' : m(f.value)],
+                // A field named password or client_secret is masked like a
+                // query parameter of that name (and like the code samples).
+                [m(f.key), f.isFile ? '(file) ${m(f.value)}' : _paramValue(f)],
             ],
             off: {
               for (var i = 0; i < fields.length; i++)
@@ -904,6 +916,14 @@ bool isSensitiveParam(String name) {
       n.contains('access_key') ||
       n.contains('signature');
 }
+
+/// The [value] of the query parameter or form field [name] as docs show it:
+/// the mask when the name says it is a credential, with an empty value and
+/// `{{variable}}` references left readable.
+String maskParamValue(String name, String value) =>
+    !isSensitiveParam(name) || value.isEmpty || _onlyVariables(value)
+    ? value
+    : docMask;
 
 /// [url] with credential query values (`?api_key=...`) and a password in
 /// the user-info part masked. `{{variables}}` stay readable.
@@ -1530,8 +1550,9 @@ const docJs = r'''
 // ---------------------------------------------------------------------------
 
 /// Text safe to put in a Markdown line: formatting characters and angle
-/// brackets are escaped, newlines flattened.
-String _mdText(String s) => s
+/// brackets are escaped, newlines flattened. (These helpers are shared with
+/// the single-request document of `doc_export.dart`.)
+String mdText(String s) => s
     .replaceAll(RegExp(r'\r?\n'), ' ')
     .replaceAllMapped(RegExp(r'[\\`*_\[\]<>|]'), (m) => '\\${m[0]}');
 
@@ -1539,10 +1560,11 @@ String _mdText(String s) => s
 /// so raw HTML in it stays inert.
 String _mdBody(String s) => s.replaceAll('<', r'\<');
 
-String _mdCell(String s) => _mdText(s).replaceAll('\\|', r'\|');
+/// [mdText] for one cell of a Markdown table.
+String mdCell(String s) => mdText(s).replaceAll('\\|', r'\|');
 
 /// A fenced block; the fence is longer than any run of backticks inside.
-String _mdFence(String text, String lang) {
+String mdFence(String text, String lang) {
   var longest = 0;
   for (final m in RegExp('`+').allMatches(text)) {
     if (m.end - m.start > longest) longest = m.end - m.start;
@@ -1552,7 +1574,7 @@ String _mdFence(String text, String lang) {
 }
 
 /// An inline code span that survives backticks inside.
-String _mdCode(String s) {
+String mdCode(String s) {
   final flat = s.replaceAll(RegExp(r'\r?\n'), ' ');
   var longest = 0;
   for (final m in RegExp('`+').allMatches(flat)) {
@@ -1574,7 +1596,7 @@ String _renderMarkdown(DocPage doc, DateTime? generatedAt) {
       if (blk is DocHeading && blk.level > 1) blk,
   ];
   final first = doc.blocks.first as DocHeading;
-  b.writeln('# ${_mdText(first.text)}\n');
+  b.writeln('# ${mdText(first.text)}\n');
   var i = 1;
   // The description and collection-level blocks come before the first
   // folder or request heading; keep them above the contents list.
@@ -1586,8 +1608,8 @@ String _renderMarkdown(DocPage doc, DateTime? generatedAt) {
     b.writeln('## Contents\n');
     for (final h in headings) {
       final indent = '  ' * (h.level - 2);
-      final badge = h.badge == null ? '' : '`${h.badge}` ';
-      b.writeln('$indent- $badge[${_mdText(h.text)}](#${h.anchor})');
+      final badge = h.badge == null ? '' : '${mdCode(h.badge!)} ';
+      b.writeln('$indent- $badge[${mdText(h.text)}](#${h.anchor})');
     }
     b.writeln();
   }
@@ -1605,54 +1627,54 @@ String _renderMarkdown(DocPage doc, DateTime? generatedAt) {
 void _mdBlock(StringBuffer b, DocBlock blk, bool intro) {
   switch (blk) {
     case DocHeading():
-      final badge = blk.badge == null ? '' : '`${blk.badge}` ';
+      final badge = blk.badge == null ? '' : '${mdCode(blk.badge!)} ';
       b.writeln(
-        '\n${'#' * blk.level} <a id="${blk.anchor}"></a>$badge${_mdText(blk.text)}\n',
+        '\n${'#' * blk.level} <a id="${blk.anchor}"></a>$badge${mdText(blk.text)}\n',
       );
     case DocPara():
-      final label = blk.label == null ? '' : '**${_mdText(blk.label!)}:** ';
+      final label = blk.label == null ? '' : '**${mdText(blk.label!)}:** ';
       b.writeln(
-        '$label${blk.label == null ? _mdBody(blk.text) : _mdText(blk.text)}\n',
+        '$label${blk.label == null ? _mdBody(blk.text) : mdText(blk.text)}\n',
       );
     case DocBullets():
-      if (blk.label != null) b.writeln('**${_mdText(blk.label!)}**\n');
+      if (blk.label != null) b.writeln('**${mdText(blk.label!)}**\n');
       for (final i in blk.items) {
-        b.writeln('- ${_mdText(i)}');
+        b.writeln('- ${mdText(i)}');
       }
       b.writeln();
     case DocUrl():
-      b.writeln('${_mdCode(blk.text)}\n');
+      b.writeln('${mdCode(blk.text)}\n');
     case DocTable():
-      b.writeln('**${_mdText(blk.label)}**\n');
-      b.writeln('| ${blk.columns.map(_mdCell).join(' | ')} |');
+      b.writeln('**${mdText(blk.label)}**\n');
+      b.writeln('| ${blk.columns.map(mdCell).join(' | ')} |');
       b.writeln('|${' --- |' * blk.columns.length}');
       for (var i = 0; i < blk.rows.length; i++) {
         final cells = [
           for (var k = 0; k < blk.rows[i].length; k++)
             k == 0 && blk.off.contains(i)
-                ? '${_mdCell(blk.rows[i][k])} _(disabled)_'
-                : _mdCell(blk.rows[i][k]),
+                ? '${mdCell(blk.rows[i][k])} _(disabled)_'
+                : mdCell(blk.rows[i][k]),
         ];
         b.writeln('| ${cells.join(' | ')} |');
       }
       b.writeln();
     case DocCode():
-      if (blk.label != null) b.writeln('**${_mdText(blk.label!)}**\n');
-      b.writeln('${_mdFence(blk.text, blk.lang)}\n');
+      if (blk.label != null) b.writeln('**${mdText(blk.label!)}**\n');
+      b.writeln('${mdFence(blk.text, blk.lang)}\n');
     case DocDetails():
       b.writeln('<details><summary>${_mdSummary(blk.summary)}</summary>\n');
-      b.writeln('${_mdFence(blk.text, 'js')}\n');
+      b.writeln('${mdFence(blk.text, 'js')}\n');
       b.writeln('</details>\n');
     case DocSamples():
       b.writeln('**Code samples**\n');
       for (final smp in blk.samples) {
         b.writeln('<details><summary>${_mdSummary(smp.label)}</summary>\n');
-        b.writeln('${_mdFence(smp.code, '')}\n');
+        b.writeln('${mdFence(smp.code, '')}\n');
         b.writeln('</details>\n');
       }
-      if (blk.note.isNotEmpty) b.writeln('${_mdText(blk.note)}\n');
+      if (blk.note.isNotEmpty) b.writeln('${mdText(blk.note)}\n');
     case DocExampleTitle():
-      b.writeln('\n**Example: ${_mdText(blk.name)}** `${blk.status}`\n');
+      b.writeln('\n**Example: ${mdText(blk.name)}** `${blk.status}`\n');
   }
 }
 

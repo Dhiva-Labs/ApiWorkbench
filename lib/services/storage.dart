@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier, setEquals;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -12,6 +14,26 @@ import 'secret_fields.dart';
 import 'secret_store.dart';
 import 'version_history.dart';
 
+/// How much of a request body an entry of the request history keeps.
+const historyBodyLimit = 64 * 1024;
+
+/// What ends a body that was cut for the history, so it shows when the
+/// entry is opened again.
+const historyBodyNote =
+    '\n\n(shortened: History keeps the first 64 KB of a body)';
+
+/// [body] as the request history keeps it: whole up to [historyBodyLimit]
+/// characters, else that much and [historyBodyNote]. History holds a
+/// hundred requests and is written whole after every send, which a few
+/// large bodies would turn into a lot of memory and disk.
+String historyBody(String body) {
+  if (body.length <= historyBodyLimit) return body;
+  var end = historyBodyLimit;
+  // Not in the middle of a character made of two code units.
+  if ((body.codeUnitAt(end - 1) & 0xFC00) == 0xD800) end--;
+  return '${body.substring(0, end)}$historyBodyNote';
+}
+
 /// Persists collections, environments and history as JSON files inside the
 /// platform's application-support directory. Works on all six platforms.
 ///
@@ -20,7 +42,7 @@ import 'version_history.dart';
 /// keychain or, without one, in an owner-only file. The data folder is
 /// owner-only (0700) and every file in it 0600 on Linux, macOS, Android
 /// and iOS.
-class Storage implements JsonStore {
+class Storage implements JsonStoreWithDelete {
   /// [overrideDir] puts the data folder elsewhere (tests). Unless a
   /// [keychain] is given as well, its secrets stay in the fallback file, so
   /// tests never reach the real keychain.
@@ -64,6 +86,9 @@ class Storage implements JsonStore {
     return _dir ??= dir;
   }
 
+  /// The data folder's path, for messages that name it.
+  Future<String> folderPath() async => (await _base()).path;
+
   /// Owner-only access to the data folder and its files, including those
   /// an older version created with the default umask.
   static void _restrict(Directory dir) {
@@ -94,20 +119,82 @@ class Storage implements JsonStore {
     }
   }();
 
+  /// The files set aside in this session because they could not be read
+  /// or did not hold what they should, by the names they have now (in the
+  /// data folder, `<name>.damaged-<time>`). The document then starts
+  /// empty; the app can say so and name the file that still has the data.
+  final List<String> setAsideFiles = [];
+
+  /// Documents whose damaged file could not be moved aside either. They
+  /// are not written in this session, so the file is never replaced.
+  final Set<String> _keptDamaged = {};
+
   @override
   Future<dynamic> readJson(String name) async {
+    final File f;
     try {
-      final f = await _file(name);
+      f = await _file(name);
       if (!await f.exists()) return null;
+    } catch (_) {
+      return null;
+    }
+    try {
       return jsonDecode(await f.readAsString());
     } catch (_) {
-      return null; // Corrupt file: start fresh rather than crash.
+      // There, but unreadable or not JSON: start fresh rather than crash,
+      // and keep the file, which the next save would otherwise replace.
+      await _setAside(name);
+      return null;
     }
   }
 
-  // Serialize writes per file: saves fire on every keystroke in some editors,
-  // and two concurrent atomic writes would race on the shared .tmp path.
-  final Map<String, Future<void>> _writeQueue = {};
+  /// Renames the damaged file of [name] to `<name>.damaged-<time>` in the
+  /// same folder and lists it in [setAsideFiles].
+  Future<void> _setAside(String name) async {
+    try {
+      final f = await _file(name);
+      final t = DateTime.now();
+      String two(int n) => n.toString().padLeft(2, '0');
+      final base =
+          '$name.damaged-${t.year}${two(t.month)}${two(t.day)}-'
+          '${two(t.hour)}${two(t.minute)}${two(t.second)}';
+      var target = base;
+      for (var n = 2; File('${f.parent.path}/$target').existsSync(); n++) {
+        target = '$base-$n';
+      }
+      await f.rename('${f.parent.path}/$target');
+      setAsideFiles.add(target);
+    } catch (_) {
+      _keptDamaged.add(name);
+    }
+  }
+
+  /// Why the newest write of a document did not reach the disk (disk full,
+  /// a read-only folder, ...), for the app to show; null while every
+  /// document's newest write has landed. A failed document clears its
+  /// error with its next successful write.
+  final ValueNotifier<String?> saveError = ValueNotifier(null);
+
+  /// Document name → why its newest write failed.
+  final Map<String, String> _failedWrites = {};
+
+  void _noteWrite(String name, Object? error) {
+    _failedWrites.remove(name);
+    if (error != null) {
+      final why = error is FileSystemException
+          ? (error.osError?.message ?? error.message)
+          : '$error';
+      _failedWrites[name] = 'Could not save $name: $why';
+    }
+    saveError.value = _failedWrites.isEmpty ? null : _failedWrites.values.last;
+  }
+
+  // One write per file at a time: saves fire on every keystroke in some
+  // editors, and two concurrent atomic writes would race on the shared
+  // .tmp path. While a write runs, only the newest content waiting behind
+  // it is kept: older content would be replaced at once anyway, and
+  // holding it means several copies of a large workspace in memory.
+  final Map<String, _WriteQueue> _queues = {};
 
   @override
   Future<void> writeJson(String name, Object data) {
@@ -115,18 +202,70 @@ class Storage implements JsonStore {
     return _enqueue(name, () => _writeText(name, payload));
   }
 
+  @override
+  Future<void> deleteJson(String name) => _enqueue(name, () async {
+    final f = await _file(name);
+    if (await f.exists()) await f.delete();
+  });
+
   Future<void> _enqueue(String name, Future<void> Function() job) {
-    final prev = _writeQueue[name] ?? Future.value();
-    final next = prev.then((_) => job());
-    // Keep the chain alive even if one write fails.
-    _writeQueue[name] = next.catchError((_) {});
-    return next;
+    final q = _queues.putIfAbsent(name, _WriteQueue.new);
+    final done = Completer<void>();
+    // A failure is reported through [saveError]; a caller that does not
+    // wait for its save must not turn it into an unhandled error.
+    done.future.ignore();
+    if (q.idle != null) {
+      // Takes the place of what was waiting; those callers hear back when
+      // this newer content has been written.
+      q.waitingDone?.complete(done.future);
+      q.waiting = job;
+      q.waitingDone = done;
+    } else {
+      q.idle = Completer<void>();
+      unawaited(_drain(name, q, job, done));
+    }
+    return done.future;
+  }
+
+  /// Runs [first], then what came in meanwhile, until nothing is waiting.
+  Future<void> _drain(
+    String name,
+    _WriteQueue q,
+    Future<void> Function() first,
+    Completer<void> firstDone,
+  ) async {
+    Future<void> Function()? job = first;
+    var done = firstDone;
+    while (job != null) {
+      try {
+        await job();
+        _noteWrite(name, null);
+        done.complete();
+      } catch (e, st) {
+        _noteWrite(name, e);
+        done.completeError(e, st);
+      }
+      job = q.waiting;
+      done = q.waitingDone ?? done;
+      q.waiting = null;
+      q.waitingDone = null;
+    }
+    final idle = q.idle;
+    q.idle = null;
+    idle?.complete();
   }
 
   /// Replaces [name] atomically. The temporary file is made owner-only
   /// while still empty, so the content is never readable by others.
   Future<void> _writeText(String name, String payload) async {
     final f = await _file(name);
+    if (_keptDamaged.contains(name)) {
+      throw FileSystemException(
+        'the file on disk is damaged and could not be moved aside, so it '
+        'was left as it is',
+        f.path,
+      );
+    }
     final tmp = File('${f.path}.tmp');
     await tmp.writeAsBytes(const []);
     FileMode.set(tmp.path, FileMode.privateFile);
@@ -135,7 +274,8 @@ class Storage implements JsonStore {
   }
 
   /// Waits for all queued writes to land (used by tests and shutdown paths).
-  Future<void> flush() => Future.wait(_writeQueue.values.toList());
+  Future<void> flush() =>
+      Future.wait([for (final q in _queues.values) ?q.idle?.future]);
 
   /// Saves [json] as [name] without its secrets, which go to [secrets]
   /// first. Should the secrets fit nowhere, the document is written with
@@ -178,16 +318,41 @@ class Storage implements JsonStore {
     return _saveDoc(name, doc, json);
   }
 
-  Future<List<CollectionModel>> loadCollections() async {
-    const name = 'collections.json';
-    final (j, found) = await _loadDoc(name, SecretDoc.collections);
-    if (j is! List) return [];
-    final cols = j
-        .map((e) => CollectionModel.fromJson(e as Map<String, dynamic>))
-        .toList();
-    await _settle(name, SecretDoc.collections, j, found);
-    return cols;
+  /// Loads the document [name] through [parse]. A file that is valid JSON
+  /// but not this document (another shape, a field of the wrong type) is
+  /// set aside like an unreadable one, and [empty] is returned for it, so
+  /// loading never throws and the file is never replaced by a save.
+  Future<T> _load<T>(
+    String name,
+    SecretDoc doc,
+    T Function() empty,
+    T Function(Object json) parse,
+  ) async {
+    final (j, found) = await _loadDoc(name, doc);
+    if (j == null) return empty();
+    final T value;
+    try {
+      value = parse(j);
+    } catch (_) {
+      await _setAside(name);
+      return empty();
+    }
+    try {
+      await _settle(name, doc, j, found);
+    } catch (_) {
+      // The write failed ([saveError] says why); what was read still loads.
+    }
+    return value;
   }
+
+  Future<List<CollectionModel>> loadCollections() => _load(
+    'collections.json',
+    SecretDoc.collections,
+    () => [],
+    (j) => (j as List)
+        .map((e) => CollectionModel.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
 
   Future<void> saveCollections(List<CollectionModel> c) => _saveDoc(
     'collections.json',
@@ -195,17 +360,19 @@ class Storage implements JsonStore {
     c.map((e) => e.toJson()).toList(),
   );
 
-  Future<(List<EnvironmentModel>, String?)> loadEnvironments() async {
-    const name = 'environments.json';
-    final (j, found) = await _loadDoc(name, SecretDoc.environments);
+  Future<(List<EnvironmentModel>, String?)> loadEnvironments() => _load(
+    'environments.json',
+    SecretDoc.environments,
     // NB: must be growable — AppState adds environments to this list.
-    if (j is! Map<String, dynamic>) return (<EnvironmentModel>[], null);
-    final envs = (j['environments'] as List<dynamic>? ?? [])
-        .map((e) => EnvironmentModel.fromJson(e as Map<String, dynamic>))
-        .toList();
-    await _settle(name, SecretDoc.environments, j, found);
-    return (envs, j['activeId'] as String?);
-  }
+    () => (<EnvironmentModel>[], null),
+    (j) {
+      final doc = j as Map<String, dynamic>;
+      final envs = (doc['environments'] as List<dynamic>? ?? [])
+          .map((e) => EnvironmentModel.fromJson(e as Map<String, dynamic>))
+          .toList();
+      return (envs, doc['activeId'] as String?);
+    },
+  );
 
   Future<void> saveEnvironments(
     List<EnvironmentModel> envs,
@@ -221,20 +388,59 @@ class Storage implements JsonStore {
   /// theirs until the app closes.
   Future<List<HistoryEntry>> loadHistory() async {
     await open();
-    final j = await readJson('history.json');
-    if (j is! List) return [];
-    final changed = _scrubHistory(j);
-    final entries = j
-        .map((e) => HistoryEntry.fromJson(e as Map<String, dynamic>))
-        .toList();
-    if (changed) await writeJson('history.json', j);
+    const name = 'history.json';
+    final Object? j = await readJson(name);
+    if (j == null) return [];
+    final bool changed;
+    final List<HistoryEntry> entries;
+    try {
+      final list = j as List;
+      changed = _scrubHistory(list);
+      entries = list
+          .map((e) => HistoryEntry.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      // Not a history file: kept under another name, like a damaged one.
+      await _setAside(name);
+      return [];
+    }
+    if (changed) {
+      try {
+        await writeJson(name, j);
+      } catch (_) {
+        // [saveError] says why; the entries still load.
+      }
+    }
     return entries;
   }
 
+  /// The JSON text of entries already written, without their credentials.
+  /// An entry does not change once made, so a send encodes its own entry
+  /// and not the other ninety-nine again.
+  Expando<String> _historyText = Expando<String>();
+
+  /// The secret values [_historyText] was blanked of.
+  Set<String> _historySecrets = const {};
+
   Future<void> saveHistory(List<HistoryEntry> h) {
-    final j = deepCopyJson(h.map((e) => e.toJson()).toList()) as List;
-    _scrubHistory(j);
-    return writeJson('history.json', j);
+    final known = secrets.allValues;
+    if (!setEquals(known, _historySecrets)) {
+      // Another value to blank: every entry is looked at again.
+      _historyText = Expando<String>();
+      _historySecrets = known;
+    }
+    final entries = [
+      for (final e in h)
+        _historyText[e] ??= () {
+          final j = deepCopyJson(e.toJson()) as Map<String, dynamic>;
+          final r = j['request'];
+          if (r is Map<String, dynamic>) scrubHistoryRequest(r, known);
+          return jsonEncode(j);
+        }(),
+    ];
+    const name = 'history.json';
+    final text = '[${entries.join(',')}]'; // snapshot now, write later
+    return _enqueue(name, () => _writeText(name, text));
   }
 
   bool _scrubHistory(List<dynamic> entries) {
@@ -249,28 +455,23 @@ class Storage implements JsonStore {
     return changed;
   }
 
-  Future<AppSettings> loadSettings() async {
-    const name = 'settings.json';
-    final (j, found) = await _loadDoc(name, SecretDoc.settings);
-    if (j is! Map<String, dynamic>) return AppSettings();
-    final s = AppSettings.fromJson(j);
-    await _settle(name, SecretDoc.settings, j, found);
-    return s;
-  }
+  Future<AppSettings> loadSettings() => _load(
+    'settings.json',
+    SecretDoc.settings,
+    AppSettings.new,
+    (j) => AppSettings.fromJson(j as Map<String, dynamic>),
+  );
 
   Future<void> saveSettings(AppSettings s) =>
       _saveDoc('settings.json', SecretDoc.settings, s.toJson());
 
-  Future<List<KV>> loadGlobals() async {
-    const name = 'globals.json';
-    final (j, found) = await _loadDoc(name, SecretDoc.globals);
-    if (j is! List) return [];
-    final globals = j
-        .map((e) => KV.fromJson(e as Map<String, dynamic>))
-        .toList();
-    await _settle(name, SecretDoc.globals, j, found);
-    return globals;
-  }
+  Future<List<KV>> loadGlobals() => _load(
+    'globals.json',
+    SecretDoc.globals,
+    () => [],
+    (j) =>
+        (j as List).map((e) => KV.fromJson(e as Map<String, dynamic>)).toList(),
+  );
 
   Future<void> saveGlobals(List<KV> g) => _saveDoc(
     'globals.json',
@@ -278,9 +479,29 @@ class Storage implements JsonStore {
     g.map((e) => e.toJson()).toList(),
   );
 
+  /// One-time changes to files in the data folder that are already done:
+  /// `{"versionHistory": <format>}`.
+  static const migrationsFile = 'migrations.json';
+
   /// Collection version history files written before snapshots left out
   /// secrets: drops the secrets from every snapshot and rehashes it.
+  ///
+  /// This reads every history file, so it runs once: [migrationsFile]
+  /// records that it is done, and later starts leave the history alone
+  /// until it is asked for.
   Future<void> _scrubVersionHistory(Directory dir) async {
+    final done = await readJson(migrationsFile);
+    if (done is Map &&
+        done['versionHistory'] == CollectionHistory.formatVersion) {
+      return;
+    }
+    await _scrubVersionHistoryFiles(dir);
+    await writeJson(migrationsFile, {
+      'versionHistory': CollectionHistory.formatVersion,
+    });
+  }
+
+  Future<void> _scrubVersionHistoryFiles(Directory dir) async {
     final names = <String>[];
     try {
       for (final e in dir.listSync(followLinks: false)) {
@@ -328,4 +549,15 @@ class Storage implements JsonStore {
     }
     if (changed) await writeJson(CollectionHistory.indexFile, next);
   }
+}
+
+/// The writes of one file: at most one running and one waiting.
+class _WriteQueue {
+  /// Completes when nothing runs or waits any more; null while idle.
+  Completer<void>? idle;
+
+  /// The newest write that came in while another was running, and what
+  /// tells its callers that it is done.
+  Future<void> Function()? waiting;
+  Completer<void>? waitingDone;
 }

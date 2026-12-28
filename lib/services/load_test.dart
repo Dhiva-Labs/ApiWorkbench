@@ -183,6 +183,11 @@ class LoadTestService extends ChangeNotifier {
   bool stopping = false;
   String? error;
 
+  /// True from the moment [start] accepts a run until [running] is set:
+  /// preparing the log takes a few awaits, and a second [start] during
+  /// them must not begin a second run.
+  bool _starting = false;
+
   LatencyHistogram _total = LatencyHistogram();
   LatencyHistogram get total => _total;
   List<StepStats> steps = [];
@@ -238,7 +243,7 @@ class LoadTestService extends ChangeNotifier {
     /// Values of secret variables, masked in the log and every report.
     Set<String> secrets = const {},
   }) async {
-    if (running || _disposed) return;
+    if (running || _starting || _disposed) return;
     final active = plan.where((s) => s.enabled).toList();
     error = active.isEmpty ? 'Enable at least one request.' : null;
     if (active.isEmpty) {
@@ -246,46 +251,54 @@ class LoadTestService extends ChangeNotifier {
       return;
     }
 
-    // A dedicated client so a load run never disturbs open tabs (their
-    // cancel tokens or connection pool).
-    _http = HttpService()..configure(_settings);
-    await log?.delete();
-    log = null;
-    logError = null;
-    redactor = Redactor(secrets: secrets);
-    _stepRedactors = [
-      for (final s in active)
-        redactor.withAuth(s.request.auth, vars).withAuth(s.auth, vars),
-    ];
-    if (config.recordLog) {
-      try {
-        final dir = logDir;
-        if (dir == null) {
-          // Logs hold URLs and response bodies: keep them in a folder
-          // nobody else can open, and clear out what earlier runs left.
-          // The sweep only removes folders untouched for a day, so it runs
-          // in the background instead of holding up this run's start.
-          unawaited(
-            removeStalePrivateDirs(
-              _logDirPrefix,
-              legacyNames: const ['apiworkbench-load'],
-            ),
-          );
-        }
-        log = await LoadLog.create(
-          dir ?? await createPrivateDir(_logDirPrefix),
-          config.bodies,
-          removeDir: dir == null,
-        );
-      } catch (e) {
-        logError = 'Request log is off: could not create it ($e).';
-      }
-    }
-    if (_disposed) {
+    _starting = true;
+    try {
+      // A dedicated client so a load run never disturbs open tabs (their
+      // cancel tokens or connection pool).
+      _http = HttpService()..configure(_settings);
       await log?.delete();
-      return;
+      log = null;
+      logError = null;
+      redactor = Redactor(secrets: secrets);
+      _stepRedactors = [
+        for (final s in active)
+          redactor.withAuth(s.request.auth, vars).withAuth(s.auth, vars),
+      ];
+      if (config.recordLog) {
+        try {
+          final dir = logDir;
+          if (dir == null) {
+            // Logs hold URLs and response bodies: keep them in a folder
+            // nobody else can open, and clear out what earlier runs left.
+            // The sweep only removes folders untouched for a day, so it
+            // runs in the background instead of holding up this run's
+            // start.
+            unawaited(
+              removeStalePrivateDirs(
+                _logDirPrefix,
+                legacyNames: const ['apiworkbench-load'],
+              ),
+            );
+          }
+          log = await LoadLog.create(
+            dir ?? await createPrivateDir(_logDirPrefix),
+            config.bodies,
+            removeDir: dir == null,
+          );
+        } catch (e) {
+          logError = 'Request log is off: could not create it ($e).';
+        }
+      }
+      if (_disposed) {
+        _http?.dispose();
+        _http = null;
+        await log?.delete();
+        return;
+      }
+      running = true;
+    } finally {
+      _starting = false;
     }
-    running = true;
     startedAt = DateTime.now();
     lastConfig = config;
     _seq = 0;
@@ -320,6 +333,9 @@ class LoadTestService extends ChangeNotifier {
       await Future.wait([
         for (var u = 1; u <= users; u++) _user(u, users, active, config, vars),
       ]);
+    } catch (e) {
+      // Shown in place of the results, never a run that just ends.
+      error = 'The load test stopped: $e';
     } finally {
       _clock.stop();
       _ticker?.cancel();
@@ -375,6 +391,11 @@ class LoadTestService extends ChangeNotifier {
           }
         }
         iterationsDone++;
+        // A step that fails before any network or file I/O (a URL with no
+        // host, a missing upload file) completes without leaving the
+        // microtask queue. With no think time the loop would then never
+        // let timers, the UI or Stop run, so give them a turn here.
+        await Future<void>.delayed(Duration.zero);
       }
     } finally {
       activeUsers--;
@@ -404,14 +425,25 @@ class LoadTestService extends ChangeNotifier {
     final sentAt = DateTime.now();
     _activeTabs.add(tabId);
     // Not recorded to the console: a load test would flood it.
-    final res = await http.send(
-      step.request,
-      vars,
-      tabId: tabId,
-      auth: step.auth,
-      record: false,
-      source: 'load',
-    );
+    ResponseData res;
+    try {
+      res = await http.send(
+        step.request,
+        vars,
+        tabId: tabId,
+        auth: step.auth,
+        record: false,
+        source: 'load',
+        isCancelled: () => stopping,
+      );
+    } catch (e) {
+      // Counted as a failed call with its reason, like any other error;
+      // thrown on, it would end this user's loop without a word.
+      res = ResponseData(
+        error: 'The request could not be sent: $e',
+        durationMs: DateTime.now().difference(sentAt).inMilliseconds,
+      );
+    }
     _activeTabs.remove(tabId);
     if (_disposed) return false;
     // A stop cancels in-flight requests; don't count those as failures.

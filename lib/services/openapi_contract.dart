@@ -750,13 +750,30 @@ class _Path {
 }
 
 class _Run {
-  _Run(this.max, {required this.response});
+  _Run(this.max, {required this.response, this.top, this.verdictOnly = false});
 
   final int max;
   final bool response;
   final out = <ContractViolation>[];
   bool truncated = false;
   int depth = 0;
+
+  /// Only whether there is a violation is read ([_Compiler.passes]), so
+  /// nothing needs explaining.
+  final bool verdictOnly;
+
+  /// For a probe, the run the caller reads; null for that run itself.
+  final _Run? top;
+
+  /// The run the caller reads. A probe's findings are dropped or replayed
+  /// by whoever made it, so what must never be lost is added here.
+  _Run get root => top ?? this;
+
+  /// The references being followed right now, shared by a run and its
+  /// probes: the schema each one points at, then the value it is checked
+  /// against (schema, value, schema, value, ...).
+  List<Object?> get following => root._following;
+  late final _following = <Object?>[];
 
   /// Problems with the document already reported in this run.
   final reported = HashSet<Object>.identity();
@@ -776,11 +793,13 @@ class _Run {
 
   void fail(_Path path, String message) => add(kind, path, message);
 
-  /// A run that only needs to know whether there is any violation.
-  _Run probe([int limit = 1]) => _Run(limit, response: response)
-    ..depth = depth
-    ..kind = kind
-    ..reported.addAll(reported);
+  /// A run that only needs to know whether there is any violation, or
+  /// (with a [limit] above one) the first few of them.
+  _Run probe([int limit = 1]) =>
+      _Run(limit, response: response, top: root, verdictOnly: limit == 1)
+        ..depth = depth
+        ..kind = kind
+        ..reported.addAll(reported);
 }
 
 // ---- schemas ------------------------------------------------------------------
@@ -831,6 +850,9 @@ class _Compiler {
       try {
         seg = Uri.decodeComponent(raw);
       } on ArgumentError {
+        seg = raw;
+      } on FormatException {
+        // Escapes that are well formed but not UTF-8, such as %ff.
         seg = raw;
       }
       seg = seg.replaceAll('~1', '/').replaceAll('~0', '~');
@@ -893,6 +915,42 @@ class _Compiler {
       s.check(v, path, run);
     } finally {
       run.depth--;
+    }
+  }
+
+  /// [check] for [target], the schema a reference points at.
+  ///
+  /// A schema can only lead back to itself through a reference. When it
+  /// does so on the same value (Pet: oneOf [Cat], Cat: allOf [Pet, ...])
+  /// the check would go round until the depth limit and then say nothing
+  /// useful, so the second visit is reported as the document's mistake.
+  void follow(_Schema target, Object? v, _Path path, _Run run) {
+    final stack = run.following;
+    for (var i = stack.length - 2; i >= 0; i -= 2) {
+      if (!identical(stack[i], target)) continue;
+      final seen = stack[i + 1];
+      // A map or list is the same value only when it is the same object;
+      // text and numbers have nothing inside to move into.
+      if (!identical(seen, v) && (v is Map || v is List || seen != v)) continue;
+      const message =
+          'the schema refers back to itself without reading any more of '
+          'the value (a reference cycle), so it cannot be checked';
+      run.add(ContractViolationKind.specError, path, message);
+      // Inside a oneOf or anyOf the line above only fails that alternative
+      // and is then dropped; the mistake itself is reported once.
+      final root = run.root;
+      if (!identical(root, run) && root.reported.add(target)) {
+        root.add(ContractViolationKind.specError, path, message);
+      }
+      return;
+    }
+    stack
+      ..add(target)
+      ..add(v);
+    try {
+      check(target, v, path, run);
+    } finally {
+      stack.length -= 2;
     }
   }
 
@@ -1231,7 +1289,7 @@ class _Schema {
           );
         }
       } else {
-        cc.check(t, v, path, run);
+        cc.follow(t, v, path, run);
       }
       if (!hasOwn) return;
     }
@@ -1537,6 +1595,18 @@ class _Schema {
     _Path path,
     _Run run,
   ) {
+    // Asked only whether the value matches, there is nothing to explain.
+    // Explaining checks every alternative a second time, and doing that at
+    // each level of a nested oneOf or anyOf doubled the work per level: a
+    // value twenty levels deep with a mistake at the bottom took a million
+    // times as long as it should.
+    if (run.verdictOnly) {
+      run.fail(
+        path,
+        'does not match any of the ${list.length} $keyword alternatives',
+      );
+      return;
+    }
     final here = '$path';
     List<ContractViolation>? best;
     for (final s in list) {
@@ -1608,7 +1678,8 @@ class _Schema {
       );
       return;
     }
-    cc.check(target, m, path, run);
+    // A mapping names its target by reference too.
+    cc.follow(target, m, path, run);
   }
 }
 

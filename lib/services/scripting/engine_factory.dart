@@ -35,3 +35,19 @@ ScriptEngine? createScriptEngine({
   }
   return QuickJsScriptEngine(quickJs, loader, useIsolate: isolate);
 }
+
+/// What keeps [createScriptEngine] from giving an engine here, as a sentence
+/// with what to do about it, or null when nothing does.
+String? scriptEngineProblem({String? libraryPath, String? assetDir}) {
+  if (QuickJs.tryOpen(path: libraryPath) == null) {
+    return 'its native library (quickjs_ffi) could not be loaded. Keep the '
+        'bin and lib folders of the program together, or name the library '
+        'file in ${QuickJs.libraryEnvironmentVariable}.';
+  }
+  if (findScriptAssetDir(assetDir) == null) {
+    return 'its script files (assets/js/sandbox.js) were not found. Keep '
+        'the bin, lib and assets folders of the program together, or name '
+        'the folder that holds the files in $scriptAssetsEnvironmentVariable.';
+  }
+  return null;
+}

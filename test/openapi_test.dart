@@ -1209,6 +1209,84 @@ tags: [1]
       expect(d['paths']['/a']['get'].containsKey('servers'), isFalse);
     });
 
+    test('a leading variable, or a host with variables, is the server', () {
+      final c = CollectionModel(
+        name: 'Vars',
+        variables: [KV(key: 'apiHost', value: 'api.shop.test')],
+        requests: [
+          RequestModel(name: 'users', url: '{{host}}/users'),
+          RequestModel(name: 'user', url: '{{host}}/users/:id?full=1'),
+          RequestModel(name: 'x', url: 'https://{{apiHost}}:{{port}}/x'),
+          RequestModel(name: 'y', url: '{{scheme}}://{{host}}/y'),
+          RequestModel(name: 'root', url: '{{host}}'),
+        ],
+      );
+      final d = openApiDocumentMap(c);
+      // No path carries the server any more.
+      expect((d['paths'] as Map).keys, [
+        '/users',
+        '/users/{id}',
+        '/x',
+        '/y',
+        '/',
+      ]);
+      // The variable most requests start with is the document's server; a
+      // variable the collection has no value for keeps its placeholder.
+      expect(d['servers'], [
+        {
+          'url': '{host}',
+          'variables': {
+            'host': {'default': '{{host}}'},
+          },
+        },
+      ]);
+      expect(d['paths']['/users']['get'].containsKey('servers'), isFalse);
+      expect(
+        d['paths']['/users/{id}']['get']['parameters'].last['name'],
+        'full',
+      );
+      expect(d['paths']['/x']['get']['servers'], [
+        {
+          'url': 'https://{apiHost}:{port}',
+          'variables': {
+            'apiHost': {'default': 'api.shop.test'},
+            'port': {'default': '{{port}}'},
+          },
+        },
+      ]);
+      expect(
+        d['paths']['/y']['get']['servers'].single['url'],
+        '{scheme}://{host}',
+      );
+
+      // An import of the export sends the requests where they went before.
+      final back = importOpenApi(buildOpenApiDocument(c)).collections.single;
+      String url(String name) {
+        final r = back.requests.firstWhere((r) => r.name == name);
+        return r.url.replaceAll(
+          '{{baseUrl}}',
+          back.variables.firstWhere((v) => v.key == 'baseUrl').value,
+        );
+      }
+
+      expect(url('users'), '{{host}}/users');
+      expect(url('x'), 'https://api.shop.test:{{port}}/x');
+      expect(url('y'), '{{scheme}}://{{host}}/y');
+    });
+
+    test('{{baseUrl}} without a value still names no server', () {
+      final c = CollectionModel(
+        name: 'Env',
+        requests: [
+          RequestModel(name: 'a', url: '{{baseUrl}}/a'),
+          RequestModel(name: 'b', url: '{{base_url}}/b'),
+        ],
+      );
+      final d = openApiDocumentMap(c);
+      expect(d.containsKey('servers'), isFalse);
+      expect((d['paths'] as Map).keys, ['/a', '/b']);
+    });
+
     test('a baseUrl value is stripped from URLs that spell it out', () {
       final c = CollectionModel(
         name: 'Lit',

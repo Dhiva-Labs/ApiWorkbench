@@ -25,6 +25,7 @@ class FakeHttp extends HttpService {
     void Function()? onAuthUpdated,
     bool record = true,
     String source = 'editor',
+    bool Function()? isCancelled,
   }) async {
     if (pending != null) return pending!.future;
     count++;

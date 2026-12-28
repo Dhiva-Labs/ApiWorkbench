@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'load_test.dart';
 
@@ -75,8 +76,34 @@ Map<String, dynamic> _latency(LatencyHistogram h) => {
   'maxMs': h.maxMs,
 };
 
-/// Summary plus every logged call, including saved response bodies.
-Future<String> buildLoadJson(LoadTestService svc, String title) async {
+/// About how much text one piece of a chunked export holds.
+const _chunkChars = 64 * 1024;
+
+/// Writes [chunks] to [file] as UTF-8, piece by piece. The CSV and JSON
+/// exports hold every call of a run (and JSON the saved bodies, up to
+/// 256 MB of them): written this way the log is never in memory as one
+/// text, and again as its bytes.
+Future<void> writeLoadReport(File file, Stream<String> chunks) async {
+  final sink = file.openWrite();
+  try {
+    await sink.addStream(chunks.transform(utf8.encoder));
+  } finally {
+    await sink.close();
+  }
+}
+
+/// Summary plus every logged call, including saved response bodies, as one
+/// text. For a file, [writeLoadReport] with [loadJsonChunks] needs far
+/// less memory.
+Future<String> buildLoadJson(LoadTestService svc, String title) =>
+    loadJsonChunks(svc, title).join();
+
+/// [buildLoadJson] in pieces of about [chunkChars] characters.
+Stream<String> loadJsonChunks(
+  LoadTestService svc,
+  String title, {
+  int chunkChars = _chunkChars,
+}) async* {
   final b = StringBuffer('{"summary":')
     ..write(jsonEncode(loadSummary(svc, title)))
     ..write(',"calls":[');
@@ -87,14 +114,25 @@ Future<String> buildLoadJson(LoadTestService svc, String title) async {
       if (!first) b.write(',');
       first = false;
       b.write(jsonEncode(_masked(svc, e).toJson()));
+      if (b.length >= chunkChars) {
+        yield b.toString();
+        b.clear();
+      }
     }
   }
   b.write(']}');
-  return b.toString();
+  yield b.toString();
 }
 
-/// One row per call; opens in any spreadsheet.
-Future<String> buildLoadCsv(LoadTestService svc) async {
+/// One row per call; opens in any spreadsheet. For a file,
+/// [writeLoadReport] with [loadCsvChunks] needs far less memory.
+Future<String> buildLoadCsv(LoadTestService svc) => loadCsvChunks(svc).join();
+
+/// [buildLoadCsv] in pieces of about [chunkChars] characters.
+Stream<String> loadCsvChunks(
+  LoadTestService svc, {
+  int chunkChars = _chunkChars,
+}) async* {
   final b = StringBuffer(
     'seq,started_at,offset_ms,vu,iteration,step,request,method,url,'
     'status,duration_ms,size_bytes,result,error\r\n',
@@ -122,9 +160,13 @@ Future<String> buildLoadCsv(LoadTestService svc) async {
         ].join(','),
       );
       b.write('\r\n');
+      if (b.length >= chunkChars) {
+        yield b.toString();
+        b.clear();
+      }
     }
   }
-  return b.toString();
+  yield b.toString();
 }
 
 String _csv(String v) {

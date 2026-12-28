@@ -10,6 +10,18 @@ import 'live_connection.dart';
 /// Redirects an SSE connection follows before giving up, as dart:io did.
 const maxSseRedirects = 5;
 
+/// The shortest wait before a reconnect, whatever the server's `retry:` or
+/// the request's setting says. Without it `retry: 0` reconnects in a tight
+/// loop.
+const minSseRetry = Duration(seconds: 1);
+
+/// The longest line of a stream, in characters. A body that never breaks
+/// into lines (a large download, say) would otherwise be buffered whole.
+const maxSseLineLength = 1024 * 1024;
+
+/// The most `data` one event may carry, in characters.
+const maxSseEventLength = 8 * 1024 * 1024;
+
 /// One event of a `text/event-stream`.
 class SseEvent {
   SseEvent({required this.data, this.event = 'message', this.id, this.retry});
@@ -33,8 +45,16 @@ class SseEvent {
 /// Incremental parser for the `text/event-stream` format. Feed it text as it
 /// arrives, in chunks of any size; it splits lines on CRLF, LF or CR and
 /// returns the events completed by each chunk.
+///
+/// A line longer than [maxLine] or an event with more data than [maxEvent]
+/// stops the parser: see [failure].
 class SseParser {
-  SseParser({this.onComment, this.onRetry});
+  SseParser({
+    this.onComment,
+    this.onRetry,
+    this.maxLine = maxSseLineLength,
+    this.maxEvent = maxSseEventLength,
+  });
 
   /// Called for each `:` comment line (often a keep-alive).
   final void Function(String comment)? onComment;
@@ -42,11 +62,23 @@ class SseParser {
   /// Called when the server sets the reconnection time with `retry:`.
   final void Function(Duration retry)? onRetry;
 
+  /// Characters one line may have.
+  final int maxLine;
+
+  /// Characters of `data` one event may have, counting the newlines that
+  /// join its lines.
+  final int maxEvent;
+
+  /// Why parsing stopped, once a line or an event grew past its limit; null
+  /// while the stream is fine. After that [add] takes nothing more in.
+  String? failure;
+
   final StringBuffer _line = StringBuffer();
   bool _pendingCr = false;
   bool _first = true;
 
   final List<String> _data = [];
+  int _dataLength = 0;
   String? _event;
   String? _id;
   int? _retry;
@@ -62,7 +94,7 @@ class SseParser {
       if (text.codeUnitAt(0) == 0xFEFF) text = text.substring(1);
     }
     final out = <SseEvent>[];
-    for (var i = 0; i < text.length; i++) {
+    for (var i = 0; i < text.length && failure == null; i++) {
       final c = text[i];
       if (_pendingCr) {
         _pendingCr = false;
@@ -73,11 +105,21 @@ class SseParser {
         final event = _endLine(_line.toString());
         _line.clear();
         if (event != null) out.add(event);
+      } else if (_line.length >= maxLine) {
+        _fail('The stream sent a line longer than $maxLine characters.');
       } else {
         _line.write(c);
       }
     }
     return out;
+  }
+
+  /// Stops parsing and lets go of what was buffered.
+  void _fail(String why) {
+    failure = why;
+    _line.clear();
+    _data.clear();
+    _dataLength = 0;
   }
 
   SseEvent? _endLine(String line) {
@@ -98,6 +140,11 @@ class SseParser {
     }
     switch (field) {
       case 'data':
+        _dataLength += value.length + 1;
+        if (_dataLength > maxEvent) {
+          _fail('The stream sent an event longer than $maxEvent characters.');
+          return null;
+        }
         _data.add(value);
       case 'event':
         _event = value;
@@ -126,6 +173,7 @@ class SseParser {
       );
     }
     _data.clear();
+    _dataLength = 0;
     _event = null;
     _id = null;
     _retry = null;
@@ -136,37 +184,57 @@ class SseParser {
 /// What an SSE request keeps in [RequestModel.protocolConfig].
 class SseSettings {
   SseSettings({
-    this.autoReconnect = true,
+    this.autoReconnect,
     this.defaultRetryMs = 3000,
     this.maxReconnects = 0,
     this.showComments = false,
   });
 
-  /// Reconnect when the stream ends or fails.
-  bool autoReconnect;
+  /// Reconnect when the stream ends or fails. Null until the user chooses;
+  /// [reconnectsFor] then decides by the request method.
+  bool? autoReconnect;
 
-  /// Wait before reconnecting when the server has not set `retry:`.
+  /// Whether a request sent with [method] reconnects: the user's choice, or
+  /// without one only a GET. Reconnecting sends the request again, and a
+  /// POST repeats what it did the first time (a chat completion is billed
+  /// again), so that has to be asked for.
+  bool reconnectsFor(String method) =>
+      autoReconnect ?? method.toUpperCase() == 'GET';
+
+  /// Wait before reconnecting when the server has not set `retry:`. Waits
+  /// shorter than [minSseRetry] are raised to it.
   int defaultRetryMs;
 
-  /// Reconnects in a row before giving up; 0 means keep trying.
+  /// Reconnects in a row before giving up; 0 means keep trying. The count
+  /// starts again once a connection delivers an event.
   int maxReconnects;
 
   /// Log `:` comment lines such as keep-alives.
   bool showComments;
 
+  /// `reconnect` is written only once the user has chosen, so that a
+  /// request saved without a choice keeps following its method.
   Map<String, dynamic> toJson() => {
-    'autoReconnect': autoReconnect,
+    'reconnect': ?autoReconnect,
     'defaultRetryMs': defaultRetryMs,
     'maxReconnects': maxReconnects,
     'showComments': showComments,
   };
 
-  factory SseSettings.fromJson(Map<String, dynamic> j) => SseSettings(
-    autoReconnect: jsonBool(j['autoReconnect'], true),
-    defaultRetryMs: jsonInt(j['defaultRetryMs'], 3000).clamp(0, 3600000),
-    maxReconnects: jsonInt(j['maxReconnects'], 0).clamp(0, 1000),
-    showComments: jsonBool(j['showComments'], false),
-  );
+  factory SseSettings.fromJson(Map<String, dynamic> j) {
+    // Earlier versions saved `autoReconnect` with every other setting, and
+    // it was on unless switched off. A saved `true` there is therefore not
+    // a choice (changing the retry time wrote it too); only `false` is.
+    final choice = j['reconnect'];
+    return SseSettings(
+      autoReconnect: choice is bool
+          ? choice
+          : (j['autoReconnect'] == false ? false : null),
+      defaultRetryMs: jsonInt(j['defaultRetryMs'], 3000).clamp(0, 3600000),
+      maxReconnects: jsonInt(j['maxReconnects'], 0).clamp(0, 1000),
+      showComments: jsonBool(j['showComments'], false),
+    );
+  }
 }
 
 /// Everything an SSE connection needs, with variables already filled in.
@@ -176,13 +244,13 @@ class SseConfig {
     this.method = 'GET',
     this.headers = const [],
     this.body = '',
-    this.autoReconnect = true,
+    bool? autoReconnect,
     this.defaultRetry = const Duration(seconds: 3),
     this.maxReconnects = 0,
     this.showComments = false,
     this.connectTimeout = const Duration(seconds: 30),
     this.clientFactory,
-  });
+  }) : autoReconnect = autoReconnect ?? method.toUpperCase() == 'GET';
 
   final Uri url;
 
@@ -190,6 +258,9 @@ class SseConfig {
   final String method;
   final List<MapEntry<String, String>> headers;
   final String body;
+
+  /// Reconnect when the stream ends or fails. Left out, only a GET does:
+  /// see [SseSettings.reconnectsFor].
   final bool autoReconnect;
   final Duration defaultRetry;
   final int maxReconnects;
@@ -218,7 +289,7 @@ class SseConfig {
       method: method,
       headers: resolveHeaders(r, vars),
       body: method == 'POST' ? substituteVars(r.body, vars) : '',
-      autoReconnect: s.autoReconnect,
+      autoReconnect: s.reconnectsFor(method),
       defaultRetry: Duration(milliseconds: s.defaultRetryMs),
       maxReconnects: s.maxReconnects,
       showComments: s.showComments,
@@ -247,9 +318,14 @@ class SseConnection extends LiveConnection {
   /// HTTP status of the latest response.
   int? statusCode;
 
-  /// How long the next reconnect will wait.
-  Duration get retry =>
-      _serverRetry ?? _config?.defaultRetry ?? const Duration(seconds: 3);
+  /// How long the next reconnect will wait: what the server asked for with
+  /// `retry:`, else the request's setting, and never less than
+  /// [minSseRetry].
+  Duration get retry {
+    final asked =
+        _serverRetry ?? _config?.defaultRetry ?? const Duration(seconds: 3);
+    return asked < minSseRetry ? minSseRetry : asked;
+  }
 
   /// Starts streaming. Completes when the first response has started or
   /// failed; the stream itself keeps running.
@@ -290,6 +366,13 @@ class SseConnection extends LiveConnection {
       final type = response.headers.contentType;
       if (response.statusCode != 200) {
         final detail = await _readSnippet(response);
+        // Reading the body took a moment: Stop, or Stop and Start again,
+        // may have happened meanwhile, and this attempt must not end the
+        // connection that replaced it.
+        if (gen != _generation || isClosed) {
+          client.close(force: true);
+          return;
+        }
         note(
           'The server answered ${response.statusCode} '
           '${response.reasonPhrase}${detail.isEmpty ? '' : '\n$detail'}',
@@ -302,7 +385,6 @@ class SseConnection extends LiveConnection {
         setLinkState(LinkState.idle);
         return;
       }
-      _reconnects = 0;
       setLinkState(LinkState.connected);
       note(
         'Connected, streaming',
@@ -337,6 +419,13 @@ class SseConnection extends LiveConnection {
                 _onEvent(e);
               }
               lastEventId = parser.lastEventId ?? lastEventId;
+              final failure = parser.failure;
+              if (failure != null) {
+                // Trying again would only fetch the same oversized body.
+                note('$failure The stream was closed.', error: true);
+                _wanted = false;
+                _ended(gen);
+              }
             },
             onError: (Object e) {
               if (gen != _generation) return;
@@ -452,6 +541,10 @@ class SseConnection extends LiveConnection {
   }
 
   void _onEvent(SseEvent e) {
+    // Only a stream that delivered something counts as working again. A
+    // server that answers 200 and hangs up at once must still run into the
+    // reconnect limit.
+    _reconnects = 0;
     final meta = <String, String>{
       'id': ?e.id,
       if (e.retry != null) 'retry': '${e.retry} ms',

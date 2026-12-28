@@ -30,6 +30,7 @@ class RunOptions {
     this.timeoutRequestMs,
     this.bail = false,
     this.insecure = false,
+    this.noScripts = false,
     this.workingDir,
     this.insecureFileRead = false,
     this.openapi,
@@ -60,6 +61,11 @@ class RunOptions {
   final int? timeoutRequestMs;
   final bool bail;
   final bool insecure;
+
+  /// Leave out every pre-request and test script (`--no-scripts`). Without
+  /// it, a collection with scripts does not run when the script engine is
+  /// missing.
+  final bool noScripts;
 
   /// Folder that request body files are read from (null: the current
   /// directory). Relative file paths in the collection start here.
@@ -258,6 +264,14 @@ ArgParser _runParser() => ArgParser(usageLineLength: 88)
     'insecure',
     negatable: false,
     help: 'Accept self-signed or invalid TLS certificates.',
+  )
+  ..addFlag(
+    'no-scripts',
+    negatable: false,
+    help:
+        'Do not run pre-request and test scripts: their tests are not '
+        'checked. Without this, a collection with scripts does not run when '
+        'the script engine cannot start.',
   )
   ..addSeparator('Files:')
   ..addOption(
@@ -498,6 +512,9 @@ Scripts:
   The pre-request and test scripts of the collection you run are run, with
   its script libraries for pm.require(). (The app asks before it first runs
   scripts from an imported collection; here you choose the file yourself.)
+  When the script engine cannot start (its native library or script files
+  are missing), a collection with scripts is not run and the exit code is 2,
+  so tests are never skipped unnoticed. --no-scripts runs it without them.
 
 OpenAPI contract:
   "Matches the OpenAPI spec" tests, and every response with --contract, are
@@ -689,6 +706,7 @@ Command parseCommandLine(List<String> args) {
       timeoutRequestMs: number('timeout-request', min: 1),
       bail: cmd['bail'] == true,
       insecure: cmd['insecure'] == true,
+      noScripts: cmd['no-scripts'] == true,
       workingDir: _workingDir(cmd['working-dir'] as String?),
       insecureFileRead: cmd['insecure-file-read'] == true,
       openapi: _openapi(cmd['openapi'] as String?),

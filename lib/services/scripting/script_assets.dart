@@ -29,15 +29,42 @@ const scriptAssetsEnvironmentVariable = 'APIWORKBENCH_SCRIPT_ASSETS';
 /// The first folder holding `sandbox.js`: [preferred], then
 /// [scriptAssetsEnvironmentVariable], then the Flutter bundle around the
 /// executable (the app itself, or the CLI in the bundle's `bin` folder),
-/// then `assets/js` under the current directory and above the running
-/// script (a source checkout).
+/// then `assets/js` next to the standalone CLI's `bin` folder, then
+/// `assets/js` under the current directory and above the running script (a
+/// source checkout).
 String? findScriptAssetDir([String? preferred]) {
   final sep = Platform.pathSeparator;
+  final candidates = scriptAssetCandidates(
+    File(Platform.resolvedExecutable).parent.path,
+    preferred: preferred,
+    env: Platform.environment[scriptAssetsEnvironmentVariable],
+    currentDir: Directory.current.path,
+    scriptDir: Platform.script.scheme == 'file'
+        ? File.fromUri(Platform.script).parent.parent.path
+        : null,
+  );
+  for (final dir in candidates) {
+    if (File('$dir${sep}sandbox.js').existsSync()) return dir;
+  }
+  return null;
+}
+
+/// The folders [findScriptAssetDir] tries, in order, for an executable in
+/// [exeDir]. What ships with the program comes before the current
+/// directory, so an installed CLI never picks up the `assets/js` of the
+/// project it is run in.
+List<String> scriptAssetCandidates(
+  String exeDir, {
+  String? preferred,
+  String? env,
+  String? currentDir,
+  String? scriptDir,
+}) {
+  final sep = Platform.pathSeparator;
   String join(List<String> parts) => parts.join(sep);
-  final exe = File(Platform.resolvedExecutable).parent.path;
-  final env = Platform.environment[scriptAssetsEnvironmentVariable];
+  final exe = exeDir;
   const flutterAssets = ['flutter_assets', 'assets', 'js'];
-  final candidates = [
+  return [
     ?preferred,
     if (env != null && env.isNotEmpty) env,
     join([exe, 'data', ...flutterAssets]), // Linux and Windows app
@@ -51,15 +78,12 @@ String? findScriptAssetDir([String? preferred]) {
       ...flutterAssets,
     ]),
     join([exe, 'Frameworks', 'App.framework', ...flutterAssets]), // iOS
+    // The standalone CLI archive: bin/, lib/ and assets/js side by side.
+    join([exe, '..', 'assets', 'js']),
     join([exe, 'assets', 'js']),
-    join([Directory.current.path, 'assets', 'js']),
-    if (Platform.script.scheme == 'file')
-      join([File.fromUri(Platform.script).parent.parent.path, 'assets', 'js']),
+    if (currentDir != null) join([currentDir, 'assets', 'js']),
+    if (scriptDir != null) join([scriptDir, 'assets', 'js']),
   ];
-  for (final dir in candidates) {
-    if (File(join([dir, 'sandbox.js'])).existsSync()) return dir;
-  }
-  return null;
 }
 
 /// A loader reading `assets/js/<file>` keys from [dir].

@@ -139,6 +139,67 @@ void main() {
     svc.dispose();
   });
 
+  test('steps that fail before any I/O still let Stop work', () async {
+    // "http://" has no host: the step fails while the request is built,
+    // without ever leaving the microtask queue.
+    final svc = LoadTestService(AppSettings());
+    final run = svc.start(
+      plan: [LoadStep(RequestModel(url: 'http://'))],
+      config: LoadTestConfig(
+        virtualUsers: 2,
+        untilStopped: true,
+        recordLog: false,
+      ),
+      vars: const {},
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(svc.running, isTrue);
+    svc.stop();
+    await run.timeout(const Duration(seconds: 5));
+    expect(svc.running, isFalse);
+    expect(svc.failed, greaterThan(0));
+    expect(svc.steps.single.errors.keys.single, contains('no host'));
+    svc.dispose();
+  });
+
+  test(
+    'an upload file that cannot be opened is a failed call, not a dead run',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('aw_load_file_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/body.bin')..writeAsStringSync('data');
+      Process.runSync('chmod', ['000', file.path]);
+      final svc = LoadTestService(AppSettings());
+      await svc.start(
+        plan: [
+          LoadStep(
+            RequestModel(
+              method: 'POST',
+              url: '$base/login',
+              bodyType: BodyType.binary,
+              body: file.path,
+            ),
+          ),
+        ],
+        config: LoadTestConfig(
+          virtualUsers: 2,
+          iterations: 2,
+          recordLog: false,
+        ),
+        vars: const {},
+      );
+      expect(svc.running, isFalse);
+      expect(svc.error, isNull);
+      expect(svc.failed, 4);
+      expect(
+        svc.steps.single.errors.keys.single,
+        contains('Body file could not be read'),
+      );
+      svc.dispose();
+    },
+    skip: Platform.isWindows ? 'needs POSIX file permissions' : false,
+  );
+
   group('call log and reports', () {
     late Directory logDir;
     setUp(
@@ -198,6 +259,64 @@ void main() {
       svc.dispose();
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(file.existsSync(), isFalse, reason: 'log removed on dispose');
+    });
+
+    test('a second start while the first prepares is ignored', () async {
+      final svc = LoadTestService(AppSettings(), logDir: logDir);
+      final plan = [LoadStep(RequestModel(method: 'POST', url: '$base/login'))];
+      final config = LoadTestConfig(virtualUsers: 1, iterations: 2);
+      await Future.wait([
+        svc.start(plan: plan, config: config, vars: const {}),
+        svc.start(plan: plan, config: config, vars: const {}),
+      ]);
+      expect(svc.running, isFalse);
+      expect(svc.total.count, 2);
+      expect(svc.log!.count, 2);
+      expect(logDir.listSync(), hasLength(1), reason: 'one run, one log');
+      svc.dispose();
+    });
+
+    test('CSV and JSON exports can be written to a file in pieces', () async {
+      final svc = LoadTestService(AppSettings(), logDir: logDir);
+      await svc.start(
+        plan: [
+          LoadStep(
+            RequestModel(name: 'Löga ✓', method: 'POST', url: '$base/login'),
+          ),
+        ],
+        config: LoadTestConfig(
+          virtualUsers: 20,
+          iterations: 10,
+          bodies: BodyCapture.all,
+        ),
+        vars: const {},
+      );
+      final out = await Directory.systemTemp.createTemp('aw_export_');
+      addTearDown(() => out.delete(recursive: true));
+
+      // Small pieces here, so the log spans many of them.
+      final json = File('${out.path}/report.json');
+      await writeLoadReport(
+        json,
+        loadJsonChunks(svc, 'Login', chunkChars: 2000),
+      );
+      expect(json.readAsStringSync(), await buildLoadJson(svc, 'Login'));
+      final calls = jsonDecode(json.readAsStringSync())['calls'] as List;
+      expect(calls, hasLength(200));
+      expect(calls.first['name'], 'Löga ✓');
+      final pieces = await loadJsonChunks(
+        svc,
+        'Login',
+        chunkChars: 2000,
+      ).toList();
+      expect(pieces.length, greaterThan(10));
+      expect(pieces.every((p) => p.length < 4000), isTrue);
+
+      final csv = File('${out.path}/report.csv');
+      await writeLoadReport(csv, loadCsvChunks(svc, chunkChars: 2000));
+      expect(csv.readAsStringSync(), await buildLoadCsv(svc));
+      expect(csv.readAsStringSync().trim().split('\r\n'), hasLength(201));
+      svc.dispose();
     });
 
     test('failures-only keeps bodies just for failed calls', () async {

@@ -494,6 +494,23 @@ class _HandshakeTabState extends State<_HandshakeTab> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    // A timeout left under the minimum (the page was closed with the field
+    // still being typed in) shows as the value that is used.
+    _tidyAckTimeout();
+  }
+
+  /// Puts the timeout within its limits, as loading does, and says whether
+  /// that changed it.
+  bool _tidyAckTimeout() {
+    final n = s.ackTimeoutSec.clamp(1, 600);
+    if (n == s.ackTimeoutSec) return false;
+    s.ackTimeoutSec = n;
+    return true;
+  }
+
+  @override
   Widget build(BuildContext context) => ListView(
     padding: tabPadding,
     children: [
@@ -558,10 +575,16 @@ class _HandshakeTabState extends State<_HandshakeTab> {
           example: '10',
           number: true,
           value: '${s.ackTimeoutSec}',
+          // Only the upper bound while typing: the lower one would put a
+          // number back into a field being cleared. Leaving the field
+          // enforces it.
           onChanged: (v) => _change(() {
-            final n = int.tryParse(v) ?? 10;
-            s.ackTimeoutSec = n.clamp(1, 600);
+            s.ackTimeoutSec = (int.tryParse(v) ?? 0).clamp(0, 600);
           }),
+          // Only a corrected value counts as an edit.
+          onBlur: () {
+            if (_tidyAckTimeout()) _change(() {});
+          },
         ),
       ),
       const SizedBox(height: 14),

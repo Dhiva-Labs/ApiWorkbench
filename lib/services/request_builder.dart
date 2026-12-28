@@ -68,7 +68,14 @@ Future<PreparedRequest> buildRequest(
             if (!File(path).existsSync()) {
               throw RequestBuildException('Form file not found: $value');
             }
-            form.files.add(MapEntry(key, await MultipartFile.fromFile(path)));
+            try {
+              form.files.add(MapEntry(key, await MultipartFile.fromFile(path)));
+            } on FileSystemException catch (e) {
+              // There, but not readable (permissions, a folder).
+              throw RequestBuildException(
+                'Form file could not be read: $value (${_why(e)})',
+              );
+            }
           } else {
             form.fields.add(MapEntry(key, value));
           }
@@ -77,7 +84,13 @@ Future<PreparedRequest> buildRequest(
           'Content-Type',
           'multipart/form-data; boundary=${form.boundary}',
         );
-        body = await form.readAsBytes();
+        try {
+          body = await form.readAsBytes();
+        } on FileSystemException catch (e) {
+          throw RequestBuildException(
+            'A form file could not be read: ${e.path ?? ''} (${_why(e)})',
+          );
+        }
       case BodyType.binary:
         final path = substituteVars(r.body, vars).trim();
         if (path.isNotEmpty) {
@@ -85,7 +98,13 @@ Future<PreparedRequest> buildRequest(
           if (!file.existsSync()) {
             throw RequestBuildException('Body file not found: $path');
           }
-          body = await file.readAsBytes();
+          try {
+            body = await file.readAsBytes();
+          } on FileSystemException catch (e) {
+            throw RequestBuildException(
+              'Body file could not be read: $path (${_why(e)})',
+            );
+          }
         }
       case BodyType.formUrlEncoded:
         body = utf8.encode(
@@ -131,6 +150,9 @@ Future<PreparedRequest> buildRequest(
     settings: settings,
   );
 }
+
+/// Why the system refused a file, in its own words.
+String _why(FileSystemException e) => e.osError?.message ?? e.message;
 
 /// Which local files request bodies (form files, binary bodies) may read.
 ///
@@ -190,6 +212,9 @@ class FileReadPolicy {
 String _readablePath(String path, String what) =>
     FileReadPolicy.current?.resolve(path, what) ?? path;
 
+/// A URL scheme followed by `://`, at the start of the text.
+final _hasScheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.\-]*://');
+
 /// The request URL with variables, path variables and enabled param rows
 /// applied. A missing scheme means https.
 ///
@@ -204,7 +229,9 @@ Uri buildUrl(
 }) {
   var raw = substituteVars(r.url.trim(), vars);
   if (raw.isEmpty) throw RequestBuildException('Request URL is empty.');
-  if (!raw.contains('://')) raw = 'https://$raw';
+  // Only a scheme at the start counts: "://" may also sit in a query
+  // value, as in localhost:3000/cb?next=http://x.
+  if (!_hasScheme.hasMatch(raw)) raw = 'https://$raw';
 
   var fragment = '';
   final hash = raw.indexOf('#');

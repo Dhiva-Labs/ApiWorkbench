@@ -148,10 +148,7 @@ class _Exporter {
         'version': '1.0.0',
       },
       if (v31) 'jsonSchemaDialect': openApi31Dialect,
-      if (serverUrl.isNotEmpty)
-        'servers': [
-          {'url': serverUrl},
-        ],
+      if (serverUrl.isNotEmpty) 'servers': [_server(serverUrl)],
       if (globalReq != null)
         'security': [
           {globalReq.name: globalReq.scopes},
@@ -163,20 +160,55 @@ class _Exporter {
     };
   }
 
-  /// With no `baseUrl` variable, the origin most absolute URLs start with.
+  /// With no `baseUrl` variable, the origin most URLs start with.
   String _commonOrigin() {
     final counts = <String, int>{};
     for (final r in c.requests) {
-      final m = _origin.firstMatch(r.url.trim());
+      final url = r.url.trim();
+      // {{baseUrl}} without a value and {{webhookUrl}} name no server.
+      final lead = _leadingVariable.firstMatch(url);
+      if (lead != null &&
+          const {'baseurl', 'webhookurl'}.contains(_normName(lead.group(1)!))) {
+        continue;
+      }
+      final m = _origin.firstMatch(url);
       if (m != null) {
-        counts.update(m.group(1)!, (n) => n + 1, ifAbsent: () => 1);
+        counts.update(m.group(0)!, (n) => n + 1, ifAbsent: () => 1);
       }
     }
     if (counts.isEmpty) return '';
     return counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
   }
 
-  static final _origin = RegExp(r'^(https?://[^/?#{]+)');
+  static final _leadingVariable = RegExp(r'^\{\{\s*([^{}]+?)\s*\}\}');
+
+  /// The server at the start of a URL: a scheme and host, which may hold
+  /// `{{variables}}` (`https://{{host}}:{{port}}`), or a leading variable
+  /// with what follows it up to the path (`{{host}}`, `{{host}}:8080`).
+  static final _origin = RegExp(
+    r'^(?:(?:https?|\{\{[^{}]+\}\})://(?:\{\{[^{}]+\}\}|[^/?#{}])+'
+    r'|\{\{[^{}]+\}\}(?:\{\{[^{}]+\}\}|[^/?#{}])*)',
+  );
+
+  static final _placeholder = RegExp(r'\{\{\s*([^{}]+?)\s*\}\}');
+
+  /// A `servers` entry for [origin]. A `{{name}}` in it becomes an OpenAPI
+  /// server variable (`{name}`); its default is the collection variable's
+  /// value, or the placeholder itself, so that an import gets the same URL
+  /// back.
+  Map<String, dynamic> _server(String origin) {
+    final variables = <String, Map<String, String>>{};
+    final url = origin.replaceAllMapped(_placeholder, (m) {
+      final name = m.group(1)!;
+      final known = c.variables
+          .where((v) => v.enabled && !v.secret && v.key == name)
+          .firstOrNull;
+      final value = (known?.value ?? '').trim();
+      variables[name] = {'default': value.isNotEmpty ? value : m.group(0)!};
+      return '{$name}';
+    });
+    return {'url': url, if (variables.isNotEmpty) 'variables': variables};
+  }
 
   // -- url --
 
@@ -186,15 +218,18 @@ class _Exporter {
   ({String? origin, String path, List<KV> query}) _split(String url) {
     var u = url.trim();
     String? origin;
-    final lead = RegExp(r'^\{\{\s*([^{}]+?)\s*\}\}').firstMatch(u);
+    final lead = _leadingVariable.firstMatch(u);
     if (lead != null && _normName(lead.group(1)!) == 'baseurl') {
       u = u.substring(lead.end);
     } else if (baseValue.isNotEmpty && _startsWithBase(u)) {
       u = u.substring(baseValue.length);
     } else {
+      // Any other leading variable ({{host}}/users) or origin, with or
+      // without variables in it (https://{{host}}/x), is the server; left
+      // in the path it would export as "/{{host}}/users".
       final m = _origin.firstMatch(u);
       if (m != null) {
-        if (m.group(1) != serverUrl) origin = m.group(1);
+        if (m.group(0) != serverUrl) origin = m.group(0);
         u = u.substring(m.end);
       }
     }
@@ -271,10 +306,7 @@ class _Exporter {
     item[key] = {
       if (tag.isNotEmpty) 'tags': [tag],
       ..._operationBody(r, method, path, names, target.query, global, acc),
-      if (target.origin != null)
-        'servers': [
-          {'url': target.origin},
-        ],
+      if (target.origin != null) 'servers': [_server(target.origin!)],
     };
     acc.add(r.examples);
   }

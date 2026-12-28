@@ -109,6 +109,42 @@ class AdaptiveDialog extends StatelessWidget {
   }
 }
 
+/// Shows [child] at the height there is, or, when that is less than
+/// [minHeight], at [height] inside a scroll view, so a short pane (a phone
+/// with the keyboard up) scrolls instead of squeezing its content.
+///
+/// The widgets are the same in both cases and only the height and whether
+/// it scrolls change. Swapping between two different trees would rebuild
+/// [child] from scratch when the keyboard opens, and the field being typed
+/// in would lose focus.
+class ShortPaneScroll extends StatelessWidget {
+  const ShortPaneScroll({
+    super.key,
+    required this.minHeight,
+    required this.height,
+    required this.child,
+  });
+
+  /// The smallest height [child] is usable at.
+  final double minHeight;
+
+  /// The height [child] gets when the pane is shorter than [minHeight].
+  final double height;
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final fits = box.maxHeight >= minHeight && box.maxHeight.isFinite;
+      return SingleChildScrollView(
+        physics: fits ? const NeverScrollableScrollPhysics() : null,
+        child: SizedBox(height: fits ? box.maxHeight : height, child: child),
+      );
+    },
+  );
+}
+
 /// Owns a dialog's text controllers and disposes them when the dialog is
 /// really gone. `await showDialog(...)` returns as soon as the dialog is
 /// popped, while it is still animating out and can still rebuild its text

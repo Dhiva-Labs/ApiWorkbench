@@ -5,7 +5,8 @@
 // Starts a throwaway HTTP server on 127.0.0.1, runs a small collection against
 // it with an environment file and a CSV data file, and checks the exit codes
 // (0 passed, 1 failed, 2 wrong arguments), the json, junit and summary
-// reports, running and documenting an OpenAPI file.
+// reports, a test script (so the program found its script engine), running
+// and documenting an OpenAPI file.
 // Plain Dart with no package imports, so CI can run it with the Flutter SDK's
 // dart before and after packaging.
 import 'dart:convert';
@@ -183,6 +184,69 @@ Future<void> main(List<String> args) async {
       'the summary is appended to GITHUB_STEP_SUMMARY',
     );
 
+    // A test script runs: the program found its script engine (the native
+    // library and the assets/js files) from wherever it was started.
+    final scripted = write(
+      'scripted.json',
+      jsonEncode({
+        'app': 'apiworkbench',
+        'format': 1,
+        'collections': [
+          {
+            'name': 'Scripted',
+            'requests': [
+              {
+                'name': 'Ping',
+                'method': 'GET',
+                'url': '{{base}}/ping',
+                'testScript':
+                    "pm.test('ok is true', () => "
+                    'pm.expect(pm.response.json().ok).to.eql(true));',
+              },
+            ],
+          },
+        ],
+        'environments': [],
+      }),
+    );
+    final scriptOut = '${dir.path}${Platform.pathSeparator}scripted-out.json';
+    final scriptRun = await cli([
+      'run',
+      scripted,
+      '-e',
+      env,
+      '--no-color',
+      '-r',
+      'cli,json',
+      '--reporter-json-export',
+      scriptOut,
+    ]);
+    check(
+      scriptRun.exitCode == 0,
+      'a run with a test script exits 0',
+      scriptRun,
+    );
+    final scriptTests = File(scriptOut).existsSync()
+        ? ((jsonDecode(File(scriptOut).readAsStringSync())
+                  as Map<String, dynamic>)['summary']
+              as Map<String, dynamic>)['tests']
+        : null;
+    check(
+      scriptTests is Map &&
+          scriptTests['total'] == 1 &&
+          scriptTests['failed'] == 0,
+      'the test script ran and its test passed',
+      scriptRun,
+    );
+    final noScripts = await cli([
+      'run', scripted, '-e', env, '--no-color', '--no-scripts', //
+    ]);
+    check(
+      noScripts.exitCode == 0 && '${noScripts.stderr}'.contains('--no-scripts'),
+      '--no-scripts skips the scripts with a warning',
+      noScripts,
+    );
+
     // An OpenAPI file runs as a collection and gets documentation.
     final spec = write(
       'spec.json',
@@ -225,7 +289,11 @@ Future<void> main(List<String> args) async {
       docs,
     );
     final docsMissing = await cli(['docs', '${dir.path}/no-such-file.json']);
-    check(docsMissing.exitCode == 1, 'docs on a missing file exits 1', docsMissing);
+    check(
+      docsMissing.exitCode == 1,
+      'docs on a missing file exits 1',
+      docsMissing,
+    );
     final docsUsage = await cli(['docs']);
     check(docsUsage.exitCode == 2, 'docs without a file exits 2', docsUsage);
 
