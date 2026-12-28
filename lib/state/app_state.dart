@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
 import '../models/models.dart';
+import '../services/memory_release.dart';
 import '../services/assertions.dart' show wantsContract;
 import '../services/cookie_store.dart';
 import '../services/executor.dart';
@@ -459,6 +460,8 @@ class AppState extends ChangeNotifier {
     executor.cancel(_flowTabId(tabs[index]), 'The tab was closed.');
     _closeSession(tabs[index]);
     tabs.removeAt(index);
+    // A closed tab may have held a large response or a long message log.
+    MemoryRelease.soon();
     if (tabs.isEmpty) {
       newTab();
       return;

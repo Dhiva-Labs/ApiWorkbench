@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../services/memory_release.dart';
 import '../services/load_report.dart';
 import '../services/load_test.dart';
 import '../services/auth/auth.dart';
@@ -65,6 +66,7 @@ class _LoadTestScreenState extends State<LoadTestScreen> {
   @override
   void dispose() {
     _svc.dispose();
+    MemoryRelease.soon();
     super.dispose();
   }
 

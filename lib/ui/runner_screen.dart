@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../services/assertions.dart' show wantsContract;
 import '../services/data_files.dart';
+import '../services/memory_release.dart';
 import '../services/flows/flow_engine.dart' show FlowStepResult, FlowStepState;
 import '../services/runner.dart';
 import '../services/scripting/script_engine.dart';
@@ -80,6 +81,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
   @override
   void dispose() {
     _runner.dispose();
+    MemoryRelease.soon();
     _iterCtrl.dispose();
     _delayCtrl.dispose();
     _intervalCtrl.dispose();
