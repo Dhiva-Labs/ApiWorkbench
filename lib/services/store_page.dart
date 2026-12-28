@@ -21,6 +21,9 @@ const snapName = 'apiworkbench';
 const playPackage = 'com.dhivalabs.api_workbench';
 const msixIdentity = 'Dhiva-Labs.ApiWorkbench';
 
+/// The app's product id in the Microsoft Store.
+const microsoftStoreId = '9MZGQ4264T1D';
+
 final githubPage = StorePage(
   'Star on GitHub',
   Uri.parse('https://github.com/Dhiva-Labs/ApiWorkbench'),
@@ -49,21 +52,16 @@ StorePage? storePageFor({
       // .deb, Flatpak, the tarball and self-built copies.
       return githubPage;
     case 'windows':
-      // A Store install runs from
-      // ...\WindowsApps\<identity>_<version>_<arch>_<resource>_<publisher id>\
-      // and the review page is addressed by identity and publisher id.
-      final m = RegExp(
-        r'[\\/]WindowsApps[\\/]' +
-            RegExp.escape(msixIdentity) +
-            r'_[^_\\/]+_[^_\\/]*_[^_\\/]*_([a-z0-9]{13})[\\/]',
+      // A Store install runs from a folder named after the package:
+      // ...\WindowsApps\<identity>_<version>_<arch>_<resource>_<publisher>\
+      final fromStore = RegExp(
+        '[\\\\/]WindowsApps[\\\\/]${RegExp.escape(msixIdentity)}_',
         caseSensitive: false,
-      ).firstMatch(executable);
-      if (m != null) {
+      ).hasMatch(executable);
+      if (fromStore) {
         return StorePage(
           'Rate in the Microsoft Store',
-          Uri.parse(
-            'ms-windows-store://review/?PFN=${msixIdentity}_${m.group(1)}',
-          ),
+          Uri.parse('ms-windows-store://review/?ProductId=$microsoftStoreId'),
         );
       }
       // The portable zip and self-built copies.

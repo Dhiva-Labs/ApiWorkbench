@@ -306,6 +306,7 @@ void main() {
       expect(svc.ranInBackground, isTrue);
       expect(svc.threads, LoadTestService.threadsFor(users));
       expect(svc.running, isFalse);
+      expect(svc.threadsLeft, 0, reason: 'no thread outlives the run');
       expect(svc.error, isNull);
       expect(svc.total.count, users * 2 * 2);
       expect(svc.passed, users * 2 * 2);
@@ -363,6 +364,7 @@ void main() {
       expect(svc.running, isFalse);
       expect(svc.error, isNull);
       expect(svc.failed, 0, reason: 'cancelled calls are not failures');
+      expect(svc.threadsLeft, 0);
       expect(await svc.log!.entries().length, svc.log!.count);
     });
 
@@ -384,6 +386,39 @@ void main() {
       await run.timeout(const Duration(seconds: 10));
       await Future<void>.delayed(const Duration(milliseconds: 300));
       expect(dir.listSync(), isEmpty);
+    });
+
+    test('secrets are masked in every thread\'s log file', () async {
+      final svc = LoadTestService(AppSettings());
+      addTearDown(svc.dispose);
+      await svc.start(
+        plan: [
+          LoadStep(
+            RequestModel(
+              url: 'http://127.0.0.1:${server.port}/a?key={{apiKey}}',
+              auth: AuthConfig(type: AuthType.bearer, bearerToken: '{{token}}'),
+            ),
+          ),
+        ],
+        config: LoadTestConfig(
+          virtualUsers: 120,
+          iterations: 1,
+          bodies: BodyCapture.all,
+        ),
+        vars: const {'apiKey': 'k-SECRET-1', 'token': 't-SECRET-2'},
+        secrets: const {'k-SECRET-1', 't-SECRET-2'},
+      );
+      expect(svc.total.count, 120);
+      expect(svc.log!.files.length, greaterThan(1));
+      for (final f in svc.log!.files) {
+        final text = f.readAsStringSync();
+        expect(text, isNotEmpty);
+        expect(text, isNot(contains('SECRET')));
+      }
+      expect(await buildLoadCsv(svc), isNot(contains('SECRET')));
+      expect(await buildLoadHtml(svc, 'x'), isNot(contains('SECRET')));
+      // The server did get the real values.
+      expect(seen.first, contains('k-SECRET-1'));
     });
 
     test('the main thread is used when asked, with the same totals', () async {

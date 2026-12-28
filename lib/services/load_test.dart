@@ -53,6 +53,11 @@ class LoadTestService extends ChangeNotifier {
   /// Threads the last background run used.
   int get threads => _threads;
   int _threads = 0;
+
+  /// Background threads of the last run that have not ended yet; 0 once
+  /// a run is over.
+  int get threadsLeft => _threadsLeft;
+  int _threadsLeft = 0;
   Completer<void>? _finished;
   bool _stopAsked = false;
 
@@ -148,7 +153,7 @@ class LoadTestService extends ChangeNotifier {
     notifyListeners();
 
     final users = config.virtualUsers.clamp(1, LoadTestConfig.maxVirtualUsers);
-    final threads = _threads = threadsFor(users);
+    final threads = _threads = _threadsLeft = threadsFor(users);
     final latest = List<LoadSnapshot?>.filled(threads, null);
     final fresh = <LoadLogEntry>[];
     final port = _port = ReceivePort();
@@ -170,6 +175,8 @@ class LoadTestService extends ChangeNotifier {
       _changed();
     }
 
+    var exited = 0;
+    Timer? lastWords;
     void show() {
       final got = latest.nonNulls.toList();
       if (got.isEmpty) return;
@@ -182,16 +189,26 @@ class LoadTestService extends ChangeNotifier {
       final done = got.length == threads && all.done;
       all
         ..done = done
-        ..running = !done;
+        // Still "running" until the threads themselves are gone, so that
+        // a finished run has left none behind.
+        ..running = !(done && exited >= threads);
       _engine.apply(all, capture: config.bodies);
-      if (done) {
+      if (done && exited >= threads) {
         end();
       } else {
+        if (done && lastWords == null) {
+          // The threads end right after their last report. One that does
+          // not is ended from here.
+          lastWords = Timer(const Duration(seconds: 2), () {
+            for (final i in _isolates.toList()) {
+              i.kill(priority: Isolate.immediate);
+            }
+          });
+        }
         _changed();
       }
     }
 
-    var exited = 0;
     port.listen((message) {
       if (message is SendPort) {
         _commands.add(message);
@@ -210,10 +227,16 @@ class LoadTestService extends ChangeNotifier {
           end('The load test stopped: ${message.first}');
         }
       } else if (message == null) {
-        // A thread ended. If all have and a last report is missing, the
-        // run cannot finish by itself.
-        if (++exited >= threads && !finished.isCompleted) {
-          end('The load test stopped unexpectedly.');
+        // A thread ended. When all have, the run is over: normally with
+        // every last report in, otherwise it cannot finish by itself.
+        _threadsLeft = threads - ++exited;
+        if (exited >= threads && !finished.isCompleted) {
+          lastWords?.cancel();
+          if (latest.every((s) => s != null && s.done)) {
+            show();
+          } else {
+            end('The load test stopped unexpectedly.');
+          }
         }
       }
     });

@@ -56,7 +56,7 @@ void main() {
       )!;
       expect(
         p.uri.toString(),
-        'ms-windows-store://review/?PFN=Dhiva-Labs.ApiWorkbench_abcdefghjkmnp',
+        'ms-windows-store://review/?ProductId=9MZGQ4264T1D',
       );
       expect(p.label, 'Rate in the Microsoft Store');
     });
