@@ -450,7 +450,7 @@ lib/
   services/postman_import.dart # Postman/workspace import + script conversion
   services/captures.dart    # response value capture
   services/dynamic_vars.dart# {{$guid}}-style dynamic variables
-  services/load_test.dart   # load tester (+ load_log, load_report)
+  services/load_test.dart   # load tester (+ load_engine, load_log, load_report)
   services/mock/            # mock server: route table + dart:io server
   state/mock_controller.dart# the app's one mock server
   state/app_state.dart      # tabs, collections, envs, history (provider)

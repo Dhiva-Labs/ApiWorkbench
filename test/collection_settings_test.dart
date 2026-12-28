@@ -220,6 +220,10 @@ void main() {
       EdgeInsets.zero,
     );
     for (final t in ['Scripts', 'Docs', 'Variables', 'Auth']) {
+      // The tab bar scrolls on a phone: a tab outside the screen cannot be
+      // tapped, so bring it in first.
+      await tester.ensureVisible(tab(t));
+      await tester.pumpAndSettle();
       await tester.tap(tab(t));
       await tester.pumpAndSettle();
     }

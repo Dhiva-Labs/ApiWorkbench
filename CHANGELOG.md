@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Releases before 1.3.1 are described on the
 [releases page](https://github.com/Dhiva-Labs/ApiWorkbench/releases).
 
-## [1.7.0] - 2026-12-28
+## [1.7.0] - 2026-12-29
 
 The mock server release, with a pass over the whole app for data safety,
 cancelling, memory use and the command-line runner.
@@ -38,6 +38,12 @@ cancelling, memory use and the command-line runner.
 - `apiworkbench-cli run --no-scripts` runs a collection without its scripts.
 - The home screen says when a data file was set aside at start, and shows a
   banner while saving fails.
+- Load test: Run asks first when a request points at a server that is not
+  this computer or a private network. The results say so when the computer
+  running the test was the limit, because the times shown are then too high.
+- Settings has an About section with the version and one link to rate the
+  app in the store it came from (or to star it on GitHub). Nothing else in
+  the app mentions it.
 
 ### Changed
 
@@ -60,6 +66,18 @@ cancelling, memory use and the command-line runner.
 - Deleting an environment asks first. Variables are saved shortly after you
   stop typing instead of on every key.
 - On phones, Send shows the response. On macOS, Cmd works for the shortcuts.
+- Load tests run on background threads (up to four) instead of the thread
+  that draws the window, so the window stays smooth and the times are not
+  held up by it. Against a local server answering in 20 ms on Linux x64:
+  1,000 parallel users 8,000 to 20,800 requests a second, 100 users 2,700
+  to 4,350 with the shown time 22 ms instead of 36. HTTP/3 on Android, iOS
+  and macOS still runs on the main thread.
+- "Show full body" indents JSON up to 32 MB (it was 8 MB), using far less
+  memory, and shows values exactly as the server sent them: number formats
+  and escapes are no longer rewritten.
+- On Linux the app gives unused memory back to the system after a tab, the
+  load test or the runner closes: 340 MB instead of 450 MB after closing a
+  50 MB response and a busy WebSocket tab.
 
 ### Fixed
 
@@ -76,6 +94,10 @@ cancelling, memory use and the command-line runner.
 - Changing the theme or another setting that does not affect connections no
   longer aborts a request in flight.
 - A load test whose requests fail at once no longer freezes the app.
+- A load test's memory grew with every request while the request log was
+  on, because lines waited in memory to be written. The log is now written
+  in blocks and memory stays flat. Response times shown by a load test were
+  too high (by 15 ms at 100 users).
 - The collection runner survives a request that cannot be built, and Run
   works right after Stop.
 - Closing a tab no longer makes a different tab active. After Sync from
